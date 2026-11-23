@@ -1,0 +1,58 @@
+export type SavedLink = { id: string; url: string; title: string; createdAt: string };
+export type Profile = { displayName: string };
+export type AppData = {
+  version: 1;
+  links: SavedLink[];
+  profile: Profile;
+  settings: { confirmExternalLinks: boolean };
+};
+export type Friend = { id: string; name: string };
+export type Discovery = { id: string; title: string; url: string };
+export type SharedLink = { id: string; title: string; url: string };
+export type Conversation = { id: string; title: string };
+export type Notice = { id: string; title: string };
+
+export function emptyData(): AppData {
+  return { version: 1, links: [], profile: { displayName: '' }, settings: { confirmExternalLinks: true } };
+}
+
+export function normalizeUrl(input: string): string {
+  let parsed: URL;
+  try { parsed = new URL(input.trim()); } catch { throw new Error('https:// 또는 http://로 시작하는 올바른 링크를 입력해주세요.'); }
+  if (!['https:', 'http:'].includes(parsed.protocol) || !parsed.hostname.includes('.') || parsed.username || parsed.password) {
+    throw new Error('https:// 또는 http://로 시작하는 공개 웹 링크를 입력해주세요.');
+  }
+  return parsed.href;
+}
+
+export function createLink(input: string, title: string, existing: SavedLink[], id: string, now: string): SavedLink {
+  const url = normalizeUrl(input);
+  if (existing.some(link => link.url === url)) throw new Error('이미 저장한 링크예요.');
+  return { id, url, title: title.trim() || new URL(url).hostname, createdAt: now };
+}
+
+export function searchLinks(links: SavedLink[], query: string): SavedLink[] {
+  const term = query.trim().toLocaleLowerCase();
+  return links.filter(link => `${link.title} ${link.url}`.toLocaleLowerCase().includes(term));
+}
+
+export function parseData(raw: string | null): AppData {
+  if (raw === null) return emptyData();
+  const d: unknown = JSON.parse(raw);
+  if (!d || typeof d !== 'object') throw new Error('저장된 데이터를 읽을 수 없어요.');
+  const data = d as AppData;
+  if (data.version !== 1 || !Array.isArray(data.links) ||
+      typeof data.profile?.displayName !== 'string' || typeof data.settings?.confirmExternalLinks !== 'boolean') {
+    throw new Error('저장된 데이터 형식을 확인해주세요.');
+  }
+  const ids = new Set<string>();
+  for (const link of data.links) {
+    if (!link || typeof link.id !== 'string' || !link.id || ids.has(link.id) || typeof link.title !== 'string' ||
+        typeof link.url !== 'string' || typeof link.createdAt !== 'string' || !Number.isFinite(Date.parse(link.createdAt))) {
+      throw new Error('저장된 링크를 읽을 수 없어요.');
+    }
+    normalizeUrl(link.url);
+    ids.add(link.id);
+  }
+  return data;
+}

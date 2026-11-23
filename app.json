@@ -1,0 +1,14 @@
+{
+  "expo": {
+    "name": "mimo.",
+    "slug": "mimo",
+    "scheme": "mimo",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": { "supportsTablet": true, "bundleIdentifier": "com.mimo.app" },
+    "android": { "package": "com.mimo.app", "softwareKeyboardLayoutMode": "resize" },
+    "web": { "bundler": "metro", "output": "single" },
+    "plugins": ["expo-router", "expo-font"]
+  }
+}
