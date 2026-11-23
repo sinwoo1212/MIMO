@@ -1,5 +1,23 @@
 # Design assets
 
+## App icon
+
+Source: Figma node `23:213`, 1024 × 1024.
+`figma/app-icon-original.png` preserves the original reference render.
+`app-icon.png` preserves the wordmark's pixels, proportions and position, with
+the canvas outside the rounded tile filled black for an opaque square icon.
+The operating system applies the final corner mask.
+`adaptive-icon.png` contains the same white wordmark on transparency, scaled
+uniformly to 71.875% and centered on a 1024 × 1024 canvas to keep it within
+Android adaptive-icon mask bounds. Its background is configured as black.
+
+The top-level, iOS and legacy Android icon paths plus the Android adaptive
+foreground/background are registered in `app.json`. A new native build and
+installation are needed to update the home-screen icon; Metro refresh alone
+does not replace an installed application's launcher icon.
+
+## Home screen
+
 `figma/*.svg` are unmodified SVG_STRING exports from the mimo. Figma file
 `ZsEC2JYsQynzgdq0AedatP`, home node `2:7`.
 

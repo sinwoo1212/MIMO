@@ -4,11 +4,35 @@
     "slug": "mimo",
     "scheme": "mimo",
     "version": "1.0.0",
+    "icon": "./assets/app-icon.png",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "ios": { "supportsTablet": true, "bundleIdentifier": "com.mimo.app" },
-    "android": { "package": "com.mimo.app", "softwareKeyboardLayoutMode": "resize" },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.mimo.app",
+      "icon": "./assets/app-icon.png"
+    },
+    "android": {
+      "package": "com.mimo.app",
+      "softwareKeyboardLayoutMode": "resize",
+      "icon": "./assets/app-icon.png",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#000000"
+      }
+    },
     "web": { "bundler": "metro", "output": "single" },
-    "plugins": ["expo-router", "expo-font"]
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      "expo-secure-store",
+      ["expo-splash-screen", {
+        "backgroundColor": "#000000",
+        "image": "./assets/native-splash-transparent.png",
+        "imageWidth": 175,
+        "dark": { "backgroundColor": "#000000" }
+      }],
+      "./plugins/withAndroidProjectName.cjs"
+    ]
   }
 }

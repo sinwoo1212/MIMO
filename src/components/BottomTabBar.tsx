@@ -5,7 +5,7 @@ import { AppText, Icon, Touch } from './ui';
 import { colors } from '../theme';
 
 const tabs = [
-  { title: '홈', path: '/', icon: 'home' },
+  { title: '홈', path: '/home', icon: 'home' },
   { title: '검색', path: '/search', icon: 'searchTab' },
   { title: '저장', path: '/save', icon: 'save' },
   { title: '채팅', path: '/chat', icon: 'chat' },

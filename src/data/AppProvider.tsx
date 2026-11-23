@@ -18,7 +18,8 @@ export function AppProvider({ children }: PropsWithChildren) {
   const [loadError, setLoadError] = useState('');
   const retry = useCallback(() => {
     setLoadError('');
-    repository.load().then(next => { setData(next); setReady(true); }).catch(() => {
+    repository.load().then(next => { setData(next); setReady(true); }).catch((cause: unknown) => {
+      if (__DEV__) console.error('[mimo:storage] initialization failed', cause instanceof Error ? `${cause.name}: ${cause.message}` : 'Unknown storage error');
       setLoadError('저장된 데이터를 불러오지 못했어요. 기존 데이터를 보호하기 위해 저장을 잠시 멈췄어요.');
     });
   }, [repository]);
