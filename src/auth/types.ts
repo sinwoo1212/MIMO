@@ -6,7 +6,8 @@ export interface AuthService {
   restoreSession(): Promise<Session | null>;
   signIn(credentials: Credentials): Promise<Session>;
   signUp(registration: Registration): Promise<SignupResult>;
-  startKakao(): Promise<Session>;
+  startKakao(): Promise<void>;
+  completeKakao(code: string): Promise<Session>;
   findUsername(): Promise<void>;
   resetPassword(username: string): Promise<void>;
   signOut?(): Promise<void>;
@@ -18,7 +19,7 @@ export const NOT_CONNECTED = '아직 연결되지 않은 기능이에요. 인증
 async function unavailable(): Promise<never> { throw new Error(NOT_CONNECTED); }
 export const unconfiguredAuthService: AuthService = {
   async restoreSession() { return null; },
-  signIn: unavailable, signUp: unavailable, startKakao: unavailable,
+  signIn: unavailable, signUp: unavailable, startKakao: unavailable, completeKakao: unavailable,
   findUsername: unavailable, resetPassword: unavailable,
 };
 export function validSession(session: Session | null, now = Date.now()): session is Session {

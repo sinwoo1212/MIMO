@@ -30,7 +30,7 @@ export default function Introduction() {
     locked.current = true; setBusy(true); setError('');
     try {
       await auth.completeOnboarding();
-      if (kakao) { auth.acceptSession(await auth.service.startKakao()); router.replace('/home'); }
+      if (kakao) await auth.service.startKakao();
       else router.navigate('/login');
     } catch (cause) { setError(cause instanceof Error ? cause.message : '다시 시도해주세요.'); }
     finally { setBusy(false); locked.current = false; }

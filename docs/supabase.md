@@ -14,7 +14,16 @@
 - 웹 미리보기는 브라우저 sessionStorage를 사용합니다.
 - 닉네임과 아이디는 Auth 사용자 메타데이터에 저장합니다. 메타데이터를 권한 판정에 사용하지 않습니다.
 - 로그인 성공 후 홈으로 이동합니다. MY에서 아이디 확인·닉네임 변경·로그아웃이 가능합니다.
-- 카카오 로그인, 아이디 찾기, 비밀번호 재설정은 아직 미연동입니다.
+- 카카오 로그인 버튼은 Supabase의 Kakao Provider를 사용합니다. 아이디 찾기와 비밀번호 재설정은 준비 중입니다.
+
+## 카카오 로그인 설정
+
+1. Supabase의 **Authentication → Sign In / Providers → Kakao**에서 Callback URL을 복사합니다.
+2. Kakao Developers에서 카카오 로그인을 활성화하고, 앱의 **REST API 키 → 카카오 로그인 Redirect URI**에 복사한 URL을 등록합니다.
+3. Supabase Kakao Provider에 REST API 키와 카카오 로그인 Client Secret을 입력하고 활성화합니다. 카카오 계정 이메일 없이 가입을 허용할 경우 **Allow users without an email**을 켭니다. [Supabase 카카오 설정 문서](https://supabase.com/docs/guides/auth/social-sign-in/auth-kakao)
+4. Supabase **Authentication → URL Configuration → Redirect URLs**에 모바일용 `mimo://auth/callback`을 추가합니다. 웹으로 테스트할 때는 실제 웹 주소의 `/auth/callback`도 추가합니다. 예를 들어 Metro를 `http://localhost:8081`에서 열었다면 `http://localhost:8081/auth/callback`을 추가합니다.
+
+모바일 앱은 기본 브라우저에서 카카오 로그인을 열고, 돌아온 인증 코드를 PKCE로 Supabase 세션과 교환합니다. 새 Expo Crypto 네이티브 모듈을 사용하므로 기존 개발 APK는 다시 빌드해야 합니다. 기존 아이디 계정과 별도로 카카오 사용자는 로그인할 수 있습니다. 카카오 계정에 MIMO 친구 검색용 아이디를 부여하는 기능은 별도입니다.
 
 ## 대시보드 설정
 

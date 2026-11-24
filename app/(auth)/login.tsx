@@ -19,7 +19,8 @@ export default function Login() {
     if (!kakao && hasErrors(errors)) { setTouched({ username: true, password: true }); return; }
     lock.current = true; setBusy(true); setMessage(''); Keyboard.dismiss();
     try {
-      const session = kakao ? await auth.service.startKakao() : await auth.service.signIn({ username: username.trim(), password });
+      if (kakao) { await auth.service.startKakao(); return; }
+      const session = await auth.service.signIn({ username: username.trim(), password });
       auth.acceptSession(session); setPassword(''); router.replace('/home');
     } catch (cause) { setMessage(cause instanceof Error ? cause.message : '로그인하지 못했어요. 다시 시도해주세요.'); }
     finally { lock.current = false; setBusy(false); }

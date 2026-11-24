@@ -32,7 +32,12 @@ export function AuthProvider({ children, service = authService }: PropsWithChild
     });
   }, [service]);
   useEffect(() => { retry(); return () => { request.current++; }; }, [retry]);
-  useEffect(() => service.subscribe?.(value => setSession(value && validSession(value) ? value : null)), [service]);
+  useEffect(() => {
+    // Supabase can emit SIGNED_IN while loading a cached session.
+    // Start listening after the initial server verification.
+    if (!ready) return;
+    return service.subscribe?.(value => setSession(validSession(value) ? value : null));
+  }, [ready, service]);
   useEffect(() => {
     if (!ready) return;
     service.setForeground?.(AppState.currentState === 'active');
@@ -41,11 +46,13 @@ export function AuthProvider({ children, service = authService }: PropsWithChild
   }, [ready, service]);
   useEffect(() => {
     if (!session) return;
-    const invalidate = () => { if (!validSession(session)) setSession(null); };
+    const invalidate = () => {
+      if (!validSession(session)) setSession(current => current === session ? null : current);
+    };
     let timeout: ReturnType<typeof setTimeout>;
     const schedule = () => {
       timeout = setTimeout(() => {
-        if (validSession(session)) schedule(); else setSession(null);
+        if (validSession(session)) schedule(); else invalidate();
       }, Math.min(Math.max(session.expiresAt - Date.now(), 0), 2147483647));
     };
     schedule();

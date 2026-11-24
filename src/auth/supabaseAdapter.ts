@@ -22,7 +22,16 @@ function authError(error: { code?: string; message?: string }): Error {
   };
   return new Error(messages[error.code || ''] || '인증 요청을 완료하지 못했어요. 연결을 확인하고 다시 시도해주세요.');
 }
-export function createSupabaseAuthService(client: SupabaseClient, checkSignupReady: () => Promise<void>): AuthService {
+type KakaoBrowser = {
+  prepareRedirect(): Promise<string>;
+  open(url: string): Promise<unknown>;
+};
+
+export function createSupabaseAuthService(
+  client: SupabaseClient,
+  checkSignupReady: () => Promise<void>,
+  kakaoBrowser?: KakaoBrowser,
+): AuthService {
   let restoring: Promise<Session | null> | null = null;
   async function restore() {
     const { data, error } = await client.auth.getSession();
@@ -34,7 +43,7 @@ export function createSupabaseAuthService(client: SupabaseClient, checkSignupRea
       throw authError(error);
     }
     if (!data.session) return null;
-    const verified = await client.auth.getUser();
+    const verified = await client.auth.getUser(data.session.access_token);
     if (verified.error) {
       if (verified.error.status === 401 || verified.error.status === 403) { await client.auth.signOut({ scope: 'local' }); return null; }
       throw authError(verified.error);
@@ -83,7 +92,30 @@ export function createSupabaseAuthService(client: SupabaseClient, checkSignupRea
       return () => data.subscription.unsubscribe();
     },
     setForeground(active) { if (active) client.auth.startAutoRefresh(); else client.auth.stopAutoRefresh(); },
-    async startKakao() { throw new Error('카카오 로그인은 준비 중이에요. 아이디로 로그인해주세요.'); },
+    async startKakao() {
+      if (!kakaoBrowser) throw new Error('카카오 로그인 연결 설정이 없어요.');
+      const redirectTo = await kakaoBrowser.prepareRedirect();
+      const { data, error } = await client.auth.signInWithOAuth({
+        provider: 'kakao',
+        options: { redirectTo, skipBrowserRedirect: true },
+      });
+      if (error) throw authError(error);
+      if (!data.url || !/[?&]code_challenge_method=s256(?:&|$)/i.test(data.url)) {
+        throw new Error('카카오 로그인을 안전하게 시작하지 못했어요.');
+      }
+      try {
+        await kakaoBrowser.open(data.url);
+      } catch {
+        throw new Error('카카오 로그인 브라우저를 열지 못했어요. 다시 시도해주세요.');
+      }
+    },
+    async completeKakao(code) {
+      if (!code.trim()) throw new Error('카카오 인증 코드가 없어요. 다시 로그인해주세요.');
+      const { data, error } = await client.auth.exchangeCodeForSession(code);
+      if (error) throw authError(error);
+      if (!data.session) throw new Error('카카오 로그인 정보를 확인할 수 없어요.');
+      return mapSession(data.session);
+    },
     async findUsername() { throw new Error('아이디 찾기는 준비 중이에요.'); },
     async resetPassword() { throw new Error('비밀번호 재설정은 준비 중이에요.'); },
   };

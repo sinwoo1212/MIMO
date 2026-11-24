@@ -23,6 +23,7 @@ function Routes() {
   const auth = useAuth();
   return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
     <Stack.Screen name="index" />
+    <Stack.Screen name="auth/callback" />
     <Stack.Protected guard={!auth.session}>
       <Stack.Screen name="(auth)" />
     </Stack.Protected>
