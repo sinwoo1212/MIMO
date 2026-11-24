@@ -6,11 +6,10 @@ export type AppData = {
   profile: Profile;
   settings: { confirmExternalLinks: boolean };
 };
-export type Friend = { id: string; name: string };
+export type { FriendProfile as Friend, FriendNotice as Notice } from '../friends/types';
 export type Discovery = { id: string; title: string; url: string };
 export type SharedLink = { id: string; title: string; url: string };
 export type Conversation = { id: string; title: string };
-export type Notice = { id: string; title: string };
 
 export function emptyData(): AppData {
   return { version: 1, links: [], profile: { displayName: '' }, settings: { confirmExternalLinks: true } };
