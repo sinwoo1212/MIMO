@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { createLink, emptyData, type AppData, type Conversation, type Discovery, type Friend, type Notice, type SharedLink } from './model';
 import { createRepository } from './repository';
 import { storage } from './storage';
+import { useFriends } from '../friends/FriendProvider';
 
 type Context = {
   data: AppData; ready: boolean; loadError: string; retry(): void;
@@ -12,6 +13,7 @@ type Context = {
 };
 const AppContext = createContext<Context | null>(null);
 export function AppProvider({ children }: PropsWithChildren) {
+  const social = useFriends();
   const repository = useRef(createRepository(storage)).current;
   const [data, setData] = useState(emptyData);
   const [ready, setReady] = useState(false);
@@ -27,7 +29,7 @@ export function AppProvider({ children }: PropsWithChildren) {
   const value = useMemo<Context>(() => ({
     data, ready, loadError, retry,
     // These collections require server-backed data; a local save never adds to them.
-    friends: [], discoveries: [], sharedLinks: [], conversations: [], notices: [],
+    friends: social.friends, discoveries: [], sharedLinks: [], conversations: [], notices: social.notices,
     async saveLink(url, title) {
       const now = new Date().toISOString();
       const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -39,7 +41,7 @@ export function AppProvider({ children }: PropsWithChildren) {
     async setConfirmExternalLinks(confirmExternalLinks) {
       setData(await repository.update(current => ({ ...current, settings: { confirmExternalLinks } })));
     },
-  }), [data, ready, loadError, retry, repository]);
+  }), [data, ready, loadError, retry, repository, social.friends, social.notices]);
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
 export function useApp() {

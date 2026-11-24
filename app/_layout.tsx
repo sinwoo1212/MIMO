@@ -8,6 +8,7 @@ import { AppProvider, useApp } from '../src/data/AppProvider';
 import { Pressable, StatusBar, Text } from 'react-native';
 import { colors } from '../src/theme';
 import { AuthProvider, useAuth } from '../src/auth/AuthProvider';
+import { FriendProvider } from '../src/friends/FriendProvider';
 import { onboardingAssets } from '../src/onboarding/assets';
 import { AnimatedSplash } from '../src/onboarding/AnimatedSplash';
 import { startupPhase } from '../src/onboarding/startup';
@@ -29,7 +30,7 @@ function Routes() {
       <Stack.Screen name="save" options={{ presentation: 'modal', gestureEnabled: true }} />
       <Stack.Screen name="saved" />
       <Stack.Screen name="friends" />
-      <Stack.Screen name="invite" />
+      <Stack.Screen name="invite" options={{ presentation: 'transparentModal', animation: 'fade', contentStyle: { backgroundColor: 'transparent' } }} />
       <Stack.Screen name="notifications" />
     </Stack.Protected>
   </Stack>;
@@ -58,7 +59,7 @@ function Application({ onRetry }: { onRetry(): void }) {
     'Pretendard-SemiBold': require('../assets/fonts/Pretendard-SemiBold.otf'),
     'Pretendard-Bold': require('../assets/fonts/Pretendard-Bold.otf'),
   });
-  return <SafeAreaProvider><AppProvider><AuthProvider><Startup prepared={loaded && !!assets} resourceError={!!error || !!assetError} onRetry={onRetry} /></AuthProvider></AppProvider></SafeAreaProvider>;
+  return <SafeAreaProvider><AuthProvider><FriendProvider><AppProvider><Startup prepared={loaded && !!assets} resourceError={!!error || !!assetError} onRetry={onRetry} /></AppProvider></FriendProvider></AuthProvider></SafeAreaProvider>;
 }
 
 export default function RootLayout() {
