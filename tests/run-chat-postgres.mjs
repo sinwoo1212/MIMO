@@ -1,0 +1,61 @@
+import { execFileSync, execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdtempSync, rmSync, openSync, closeSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+
+// Fully disposable multi-user server: real RLS + concurrent transactions.
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const bin = process.env.MIMO_TEST_PG_BIN || (process.platform === 'win32' ? 'C:/Program Files/PostgreSQL/18/bin' : '/usr/lib/postgresql/18/bin');
+const executable = name => join(bin, name + (process.platform === 'win32' ? '.exe' : ''));
+const tempRoot = resolve(tmpdir());
+const cluster = mkdtempSync(join(tempRoot, 'mimo-chat-test-'));
+const port = String(54000 + Math.floor(Math.random() * 10000));
+const options = { encoding: 'utf8', timeout: 30000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore','pipe','pipe'] };
+const args = ['-X', '-h', '127.0.0.1', '-p', port, '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'];
+const run = sql => execFileSync(executable('psql'), [...args, '-Atq', '-c', sql], options).trim();
+let started = false;
+let server;
+try {
+  execFileSync(executable('initdb'), ['-D', cluster, '-U', 'postgres', '-A', 'trust', '--no-locale', '-E', 'UTF8', '--no-sync'], { ...options, timeout: 60000 });
+  console.log('Initialized disposable PostgreSQL cluster.');
+  const log = openSync(join(cluster, 'server.log'), 'a');
+  server = spawn(executable('postgres'), ['-D', cluster, '-h', '127.0.0.1', '-p', port, '-c', 'fsync=off', '-c', 'wal_level=logical'], { stdio: ['ignore', log, log], windowsHide: true });
+  closeSync(log);
+  let lastConnectionError;
+  for (let attempt=0; attempt<30; attempt++) {
+    try { run('select 1'); started = true; break; }
+    catch (error) { lastConnectionError=error; if (server.exitCode !== null) break; await new Promise(resolve=>setTimeout(resolve,200)); }
+  }
+  if (!started) throw new Error('Cannot connect to disposable PostgreSQL: '+String(lastConnectionError?.stderr??'')+'\nServer log: '+readFileSync(join(cluster,'server.log'),'utf8'));
+  for (const file of ['supabase/tests/bootstrap.sql', 'supabase/migrations/202611240001_friend_search.sql', 'supabase/migrations/202611240002_friend_acceptance.sql']) {
+    execFileSync(executable('psql'), [...args, '-q', '-f', join(root, file)], options);
+  }
+  run("insert into public.mimo_friendships(user_low,user_high) values('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002')");
+  for (let i=0; i<2; i++) execFileSync(executable('psql'), [...args, '-q', '-f', join(root, 'supabase/migrations/202611240003_direct_chat.sql')], options);
+  execFileSync(executable('psql'), [...args, '-q', '-f', join(root, 'supabase/tests/chat_flow.sql')], options);
+  const room = run("select id from public.mimo_chat_rooms where user_high='00000000-0000-0000-0000-000000000002'");
+  const prefix = "set role authenticated; set request.jwt.claim.sub='00000000-0000-0000-0000-000000000002'; ";
+  const concurrent = promisify(execFile);
+  const results = await Promise.all(Array.from({ length: 8 }, () => concurrent(executable('psql'), [...args, '-Atq', '-c', prefix + `select (public.send_mimo_message('${room}','concurrent','concurrent-key-0001')).seq;`], options)));
+  assert.equal(new Set(results.map(result => result.stdout.trim())).size, 1, 'concurrent retries return the same sequence');
+  assert.equal(run("select count(*) from public.mimo_chat_messages where client_id='concurrent-key-0001'"), '1');
+  const accepted = "set role authenticated; set request.jwt.claim.sub='00000000-0000-0000-0000-000000000004'; select public.accept_mimo_friend_request((select id from public.mimo_friend_requests where recipient_id=auth.uid()));";
+  await Promise.all(Array.from({ length: 6 }, () => concurrent(executable('psql'), [...args, '-Atq', '-c', accepted], options)));
+  assert.equal(run("select count(*) from public.mimo_chat_rooms where user_high='00000000-0000-0000-0000-000000000004'"), '1');
+  assert.equal(run("select count(*) from public.mimo_chat_members where room_id=(select id from public.mimo_chat_rooms where user_high='00000000-0000-0000-0000-000000000004')"), '2');
+  console.log('PASS: PostgreSQL backfill/rerun, empty rooms for both peers, atomic acceptance/rollback, unread/read monotonicity, paging/reconnect, real RLS/ACL, spoof prevention, 8 concurrent send retries and 6 concurrent acceptances.');
+  console.log('LIMIT: Supabase Realtime network delivery and device lifecycle are not exercised.');
+} finally {
+  if (server) {
+    try { execFileSync(executable('pg_ctl'), ['-D', cluster, '-m', 'immediate', '-w', 'stop'], { ...options, stdio:'ignore' }); }
+    catch { server.kill(); }
+    if (server.exitCode===null) await Promise.race([new Promise(resolve=>server.once('exit',resolve)),new Promise(resolve=>setTimeout(resolve,2000))]);
+  }
+  const target = resolve(cluster);
+  if (dirname(target).toLowerCase() !== tempRoot.toLowerCase() || !target.startsWith(tempRoot + sep) || !target.split(sep).at(-1).startsWith('mimo-chat-test-')) throw new Error('Unsafe cleanup path');
+  try { rmSync(target, { recursive: true, force: true }); }
+  catch (error) { console.warn(`Temporary cluster cleanup failed: ${error.code}`); }
+}
