@@ -14,12 +14,14 @@
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start",
-    "android": "expo run:android",
+    "android": "expo run:android --device Galaxy_S26",
     "ios": "expo run:ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
     "test:social:postgres": "node tests/run-social-postgres.mjs",
+    "test:chat:postgres": "node tests/run-chat-postgres.mjs",
+    "test:chat:offline": "node tests/run-chat-offline.mjs",
     "export:web": "expo export --platform web"
   },
   "dependencies": {

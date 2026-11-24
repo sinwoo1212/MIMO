@@ -9,6 +9,7 @@ import { Pressable, StatusBar, Text } from 'react-native';
 import { colors } from '../src/theme';
 import { AuthProvider, useAuth } from '../src/auth/AuthProvider';
 import { FriendProvider } from '../src/friends/FriendProvider';
+import { ChatProvider } from '../src/chat/ChatProvider';
 import { onboardingAssets } from '../src/onboarding/assets';
 import { AnimatedSplash } from '../src/onboarding/AnimatedSplash';
 import { startupPhase } from '../src/onboarding/startup';
@@ -32,6 +33,7 @@ function Routes() {
       <Stack.Screen name="friends" />
       <Stack.Screen name="invite" options={{ presentation: 'transparentModal', animation: 'fade', contentStyle: { backgroundColor: 'transparent' } }} />
       <Stack.Screen name="notifications" />
+      <Stack.Screen name="chat/[id]" />
     </Stack.Protected>
   </Stack>;
 }
@@ -59,7 +61,7 @@ function Application({ onRetry }: { onRetry(): void }) {
     'Pretendard-SemiBold': require('../assets/fonts/Pretendard-SemiBold.otf'),
     'Pretendard-Bold': require('../assets/fonts/Pretendard-Bold.otf'),
   });
-  return <SafeAreaProvider><AuthProvider><FriendProvider><AppProvider><Startup prepared={loaded && !!assets} resourceError={!!error || !!assetError} onRetry={onRetry} /></AppProvider></FriendProvider></AuthProvider></SafeAreaProvider>;
+  return <SafeAreaProvider><AuthProvider><FriendProvider><ChatProvider><AppProvider><Startup prepared={loaded && !!assets} resourceError={!!error || !!assetError} onRetry={onRetry} /></AppProvider></ChatProvider></FriendProvider></AuthProvider></SafeAreaProvider>;
 }
 
 export default function RootLayout() {
