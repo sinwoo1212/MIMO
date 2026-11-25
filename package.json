@@ -4,6 +4,9 @@
   "private": true,
   "expo": {
     "autolinking": {
+      "ios": {
+        "exclude": ["expo-sharing"]
+      },
       "android": {
         "buildFromSource": [
           "expo-sqlite"
@@ -14,7 +17,7 @@
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start",
-    "android": "expo run:android --device Galaxy_S26",
+    "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
@@ -34,8 +37,10 @@
     "expo-linking": "~57.0.13",
     "expo-router": "~57.0.29",
     "expo-secure-store": "~57.0.4",
+    "expo-sharing": "~57.0.24",
     "expo-splash-screen": "~57.0.10",
     "expo-sqlite": "~57.0.4",
+    "htmlparser2": "^10.0.0",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-native": "0.86.3",

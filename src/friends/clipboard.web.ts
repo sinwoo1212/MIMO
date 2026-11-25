@@ -13,3 +13,6 @@ export async function copyText(value: string): Promise<void> {
     if (!document.execCommand('copy')) throw new Error('Clipboard unavailable');
   } finally { input.remove(); }
 }
+export async function readText(): Promise<string> {
+  return navigator.clipboard.readText();
+}

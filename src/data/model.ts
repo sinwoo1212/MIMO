@@ -1,4 +1,6 @@
-export type SavedLink = { id: string; url: string; title: string; createdAt: string };
+import { linkSource, previewThumbnail, type LinkMetadata } from './linkMetadata.ts';
+
+export type SavedLink = { id: string; url: string; title: string; source: string; createdAt: string; thumbnailUrl?: string; note?: string };
 export type Profile = { displayName: string };
 export type AppData = {
   version: 1;
@@ -24,15 +26,23 @@ export function normalizeUrl(input: string): string {
   return parsed.href;
 }
 
-export function createLink(input: string, title: string, existing: SavedLink[], id: string, now: string): SavedLink {
+export function createLink(input: string, title: string, existing: SavedLink[], id: string, now: string, metadata?: LinkMetadata, note = ''): SavedLink {
   const url = normalizeUrl(input);
   if (existing.some(link => link.url === url)) throw new Error('이미 저장한 링크예요.');
-  return { id, url, title: title.trim() || new URL(url).hostname, createdAt: now };
+  const parsed = new URL(url);
+  const fallback = linkSource(parsed);
+  const thumbnailUrl = previewThumbnail(metadata?.thumbnailUrl);
+  const savedNote = note.trim();
+  return {
+    id, url, title: title.trim() || metadata?.title?.trim() || fallback, source: fallback, createdAt: now,
+    ...(thumbnailUrl ? { thumbnailUrl } : {}),
+    ...(savedNote ? { note: savedNote } : {}),
+  };
 }
 
 export function searchLinks(links: SavedLink[], query: string): SavedLink[] {
   const term = query.trim().toLocaleLowerCase();
-  return links.filter(link => `${link.title} ${link.url}`.toLocaleLowerCase().includes(term));
+  return links.filter(link => `${link.title} ${link.source} ${link.url}`.toLocaleLowerCase().includes(term));
 }
 
 export function parseData(raw: string | null): AppData {
@@ -45,13 +55,17 @@ export function parseData(raw: string | null): AppData {
     throw new Error('저장된 데이터 형식을 확인해주세요.');
   }
   const ids = new Set<string>();
-  for (const link of data.links) {
+  const links = data.links.map(link => {
     if (!link || typeof link.id !== 'string' || !link.id || ids.has(link.id) || typeof link.title !== 'string' ||
-        typeof link.url !== 'string' || typeof link.createdAt !== 'string' || !Number.isFinite(Date.parse(link.createdAt))) {
+        typeof link.url !== 'string' || typeof link.createdAt !== 'string' || !Number.isFinite(Date.parse(link.createdAt)) ||
+        (link.note !== undefined && typeof link.note !== 'string')) {
       throw new Error('저장된 링크를 읽을 수 없어요.');
     }
-    normalizeUrl(link.url);
+    const url = normalizeUrl(link.url);
     ids.add(link.id);
-  }
-  return data;
+    const { thumbnailUrl, ...stored } = link;
+    const image = previewThumbnail(thumbnailUrl);
+    return { ...stored, source: linkSource(new URL(url)), ...(image ? { thumbnailUrl: image } : {}) };
+  });
+  return { ...data, links };
 }

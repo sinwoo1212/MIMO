@@ -26,6 +26,9 @@
       "expo-router",
       "expo-font",
       "expo-secure-store",
+      ["expo-sharing", {
+        "android": { "enabled": true, "singleShareMimeTypes": ["text/plain"] }
+      }],
       ["expo-splash-screen", {
         "backgroundColor": "#000000",
         "image": "./assets/native-splash-transparent.png",

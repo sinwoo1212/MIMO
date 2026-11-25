@@ -4,11 +4,12 @@ import { createRepository } from './repository';
 import { storage } from './storage';
 import { useFriends } from '../friends/FriendProvider';
 import { useChats } from '../chat/ChatProvider';
+import type { LinkMetadata } from './linkMetadata';
 
 type Context = {
   data: AppData; ready: boolean; loadError: string; retry(): void;
   friends: Friend[]; discoveries: Discovery[]; sharedLinks: SharedLink[]; conversations: Conversation[]; notices: Notice[];
-  saveLink(url: string, title: string): Promise<void>;
+  saveLink(url: string, title: string, metadata?: LinkMetadata, note?: string): Promise<void>;
   setName(name: string): Promise<void>;
   setConfirmExternalLinks(value: boolean): Promise<void>;
 };
@@ -32,10 +33,10 @@ export function AppProvider({ children }: PropsWithChildren) {
     data, ready, loadError, retry,
     // These collections require server-backed data; a local save never adds to them.
     friends: social.friends, discoveries: [], sharedLinks: [], conversations: chat.chats.map(room => ({ id: room.id, title: room.peer.name })), notices: social.notices,
-    async saveLink(url, title) {
+    async saveLink(url, title, metadata, note) {
       const now = new Date().toISOString();
       const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      setData(await repository.update(current => ({ ...current, links: [createLink(url, title, current.links, id, now), ...current.links] })));
+      setData(await repository.update(current => ({ ...current, links: [createLink(url, title, current.links, id, now, metadata, note), ...current.links] })));
     },
     async setName(name) {
       setData(await repository.update(current => ({ ...current, profile: { displayName: name.trim() } })));

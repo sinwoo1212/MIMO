@@ -13,6 +13,7 @@ import { ChatProvider } from '../src/chat/ChatProvider';
 import { onboardingAssets } from '../src/onboarding/assets';
 import { AnimatedSplash } from '../src/onboarding/AnimatedSplash';
 import { startupPhase } from '../src/onboarding/startup';
+import { IncomingLink } from '../src/data/IncomingLink';
 
 // The OS launch screen is static black. Hide it only after the matching React
 // surface is laid out, then draw the animated logo on the UI thread.
@@ -50,7 +51,7 @@ function Startup({ prepared, resourceError, onRetry }: { prepared: boolean; reso
     <Pressable accessibilityRole="button" accessibilityLabel="다시 불러오기" onPress={onRetry} style={({ pressed }) => ({ minHeight: 52, borderRadius: 18, backgroundColor: '#FFFFFF', justifyContent: 'center', alignItems: 'center', opacity: pressed ? 0.6 : 1 })}><Text style={{ color: '#191B1E', fontSize: 16 }}>다시 불러오기</Text></Pressable>
   </SafeAreaView>;
   if (phase === 'splash') return <AnimatedSplash prepared={prepared} onComplete={finish} />;
-  return <><StatusBar barStyle="dark-content" /><Routes /></>;
+  return <><StatusBar barStyle="dark-content" /><Routes /><IncomingLink signedIn={!!auth.session} /></>;
 }
 
 function Application({ onRetry }: { onRetry(): void }) {
