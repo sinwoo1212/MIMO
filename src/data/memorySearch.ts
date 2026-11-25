@@ -1,0 +1,47 @@
+import type { Message } from '../chat/types.ts';
+import { linkSource } from './linkMetadata.ts';
+import type { SavedLink } from './model.ts';
+import { webLinks } from './sharedLink.ts';
+
+export type Memory = SavedLink & { direction?: 'sent' | 'received' };
+
+export function sharedMemories(
+  messages: readonly Message[], savedLinks: readonly SavedLink[], userId: string, friendId: string,
+): Memory[] {
+  const savedByUrl = new Map(savedLinks.map(link => [link.url, link]));
+  return messages.flatMap(message => {
+    if (message.sender_id !== userId && message.sender_id !== friendId) return [];
+    const links = [...webLinks(message.body)];
+    if (links.length === 0) return [];
+
+    const memoParts: string[] = [];
+    let offset = 0;
+    for (const { start, end } of links) {
+      memoParts.push(message.body.slice(offset, start));
+      offset = end;
+    }
+    const note = [...memoParts, message.body.slice(offset)].join(' ').replace(/\s+/gu, ' ').trim();
+    return [...new Set(links.map(link => link.url))].map((url, index) => {
+      const saved = savedByUrl.get(url);
+      const source = saved?.source ?? linkSource(new URL(url));
+      return {
+        id: message.seq + ':' + index,
+        url,
+        title: saved?.title || note || url,
+        source,
+        thumbnailUrl: saved?.thumbnailUrl,
+        note,
+        createdAt: message.created_at,
+        direction: message.sender_id === userId ? 'sent' : 'received',
+      };
+    });
+  });
+}
+
+export function searchMemories(memories: readonly Memory[], query: string): Memory[] {
+  const keywords = query.toLocaleLowerCase().trim().split(/\s+/u).filter(Boolean);
+  return memories.filter(({ title, source, url, note }) => {
+    const searchable = [title, source, url, note].join(' ').toLocaleLowerCase();
+    return keywords.every(keyword => searchable.includes(keyword));
+  });
+}
