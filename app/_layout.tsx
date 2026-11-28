@@ -13,11 +13,16 @@ import { ChatProvider } from '../src/chat/ChatProvider';
 import { onboardingAssets } from '../src/onboarding/assets';
 import { AnimatedSplash } from '../src/onboarding/AnimatedSplash';
 import { startupPhase } from '../src/onboarding/startup';
+import { IncomingLink } from '../src/data/IncomingLink';
+import { OverlayConnection } from '../src/data/OverlayConnection';
 
 // The OS launch screen is static black. Hide it only after the matching React
 // surface is laid out, then draw the animated logo on the UI thread.
 void NativeSplash.preventAutoHideAsync().catch(() => undefined);
 NativeSplash.setOptions({ fade: false });
+
+// A direct /save launch still has a real app screen beneath the transparent sheet.
+export const unstable_settings = { anchor: '(tabs)' };
 
 function Routes() {
   const auth = useAuth();
@@ -28,11 +33,12 @@ function Routes() {
     </Stack.Protected>
     <Stack.Protected guard={!!auth.session}>
       <Stack.Screen name="(tabs)" />
-      <Stack.Screen name="save" options={{ presentation: 'modal', gestureEnabled: true }} />
+      <Stack.Screen name="save" options={{ presentation: 'transparentModal', animation: 'fade', gestureEnabled: false, contentStyle: { backgroundColor: 'transparent' } }} />
       <Stack.Screen name="saved" />
       <Stack.Screen name="friends" />
       <Stack.Screen name="invite" options={{ presentation: 'transparentModal', animation: 'fade', contentStyle: { backgroundColor: 'transparent' } }} />
       <Stack.Screen name="notifications" />
+      <Stack.Screen name="kakao-link/[attempt]" />
       <Stack.Screen name="chat/[id]" />
     </Stack.Protected>
   </Stack>;
@@ -50,7 +56,7 @@ function Startup({ prepared, resourceError, onRetry }: { prepared: boolean; reso
     <Pressable accessibilityRole="button" accessibilityLabel="다시 불러오기" onPress={onRetry} style={({ pressed }) => ({ minHeight: 52, borderRadius: 18, backgroundColor: '#FFFFFF', justifyContent: 'center', alignItems: 'center', opacity: pressed ? 0.6 : 1 })}><Text style={{ color: '#191B1E', fontSize: 16 }}>다시 불러오기</Text></Pressable>
   </SafeAreaView>;
   if (phase === 'splash') return <AnimatedSplash prepared={prepared} onComplete={finish} />;
-  return <><StatusBar barStyle="dark-content" /><Routes /></>;
+  return <><StatusBar barStyle="dark-content" /><Routes /><IncomingLink signedIn={!!auth.session} /><OverlayConnection /></>;
 }
 
 function Application({ onRetry }: { onRetry(): void }) {

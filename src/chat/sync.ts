@@ -1,5 +1,21 @@
 import type { Message } from './types.ts';
 
+export async function readMessageHistory(
+  fetchPage: (cursor: { before?: number }, signal: AbortSignal) => Promise<Message[]>,
+  signal: AbortSignal,
+): Promise<Message[]> {
+  const messages: Message[] = [];
+  let before: number | undefined;
+  while (!signal.aborted) {
+    const page = await fetchPage({ before }, signal);
+    if (signal.aborted) break;
+    for (const message of page) messages.push(message);
+    if (page.length < 50) break;
+    before = page.at(-1)!.seq;
+  }
+  return messages;
+}
+
 /** Drain missed messages without using optimistic/send-response sequence IDs. */
 export async function syncMessages(
   fetchPage: (cursor: { after?: number }, signal: AbortSignal) => Promise<Message[]>,

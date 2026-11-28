@@ -1,6 +1,8 @@
 import { supabase } from './supabaseClient';
 import { createSupabaseAuthService } from './supabaseAdapter';
-import { unconfiguredAuthService } from './types';
+import { createKakaoLinking } from './kakaoLink';
+import { sessionStorage } from './sessionStorage';
+import { unconfiguredAuthService, type AuthService } from './types';
 export * from './types';
 
 async function checkSignupReady() {
@@ -14,4 +16,7 @@ async function checkSignupReady() {
     throw new Error('회원가입 설정이 아직 준비되지 않았어요. 관리자에게 문의해주세요.');
   }
 }
-export const authService = supabase ? createSupabaseAuthService(supabase, checkSignupReady) : unconfiguredAuthService;
+export const authService: AuthService = supabase ? {
+  ...createSupabaseAuthService(supabase, checkSignupReady),
+  ...createKakaoLinking(supabase, sessionStorage),
+} : unconfiguredAuthService;

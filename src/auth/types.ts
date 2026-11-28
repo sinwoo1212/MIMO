@@ -1,4 +1,4 @@
-export type Session = { userId: string; expiresAt: number; username?: string; nickname?: string };
+export type Session = { userId: string; expiresAt: number; username?: string; nickname?: string; kakaoLinked?: boolean };
 export type Credentials = { username: string; password: string };
 export type Registration = Credentials & { nickname: string };
 export type SignupResult = { kind: 'authenticated'; session: Session } | { kind: 'verification-required'; email: string };
@@ -11,6 +11,8 @@ export interface AuthService {
   resetPassword(username: string): Promise<void>;
   signOut?(): Promise<void>;
   updateNickname?(nickname: string): Promise<void>;
+  beginKakaoLink?(userId: string, attempt: string, redirectTo: string): Promise<string>;
+  completeKakaoLink?(userId: string, attempt: string, code?: string, callbackError?: string): Promise<Session>;
   subscribe?(listener: (session: Session | null) => void): () => void;
   setForeground?(active: boolean): void;
 }

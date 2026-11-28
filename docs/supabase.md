@@ -16,6 +16,17 @@
 - 로그인 성공 후 홈으로 이동합니다. MY에서 아이디 확인·닉네임 변경·로그아웃이 가능합니다.
 - 카카오 로그인, 아이디 찾기, 비밀번호 재설정은 아직 미연동입니다.
 
+## 기존 MIMO 계정에 카카오 계정 연결
+
+MIMO 아이디로 로그인한 뒤 **MY → 카카오 계정 연결**을 선택합니다. 각 사용자가 본인의 카카오 계정으로 동의하면 현재 MIMO 계정에 카카오 인증 정보가 추가됩니다.
+
+1. Kakao Developers에서 카카오 로그인을 켜고, REST API 키의 Redirect URI에 Supabase가 표시하는 콜백 주소를 등록합니다. 기본 형식은 `https://<project-ref>.supabase.co/auth/v1/callback`입니다.
+2. Supabase **Authentication → Sign In / Providers → Kakao**에 카카오 REST API 키와 Client Secret을 설정합니다. Client Secret은 Supabase에만 입력합니다.
+3. Supabase 인증 설정에서 **Allow manual linking**을 켜고, **URL Configuration → Redirect URLs**에 `mimo://kakao-link/*`를 추가합니다. 웹에서 연결을 테스트하려면 해당 웹 주소의 `/kakao-link/*`도 허용합니다.
+4. Kakao Developers의 동의항목에서 프로필 항목과 함께 카카오 서비스 내 친구목록(`friends`), 카카오톡 메시지 전송(`talk_message`)을 사용할 수 있게 설정합니다. 심사 전에는 권한 조건을 충족한 카카오 앱 멤버로 테스트합니다.
+
+Android에서는 Expo Crypto가 포함되도록 `npm.cmd run android`로 다시 설치합니다. MY에서 **카카오 계정이 연결됐어요**가 표시되면 연결된 상태입니다. 상대방도 본인의 MIMO 계정에서 같은 과정을 진행합니다.
+
 ## 대시보드 설정
 
 1. Supabase 프로젝트에서 Authentication → Sign In / Providers를 엽니다.
