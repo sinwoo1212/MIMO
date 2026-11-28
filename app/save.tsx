@@ -2,16 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { fetch } from 'expo/fetch';
 import { Image } from 'expo-image';
-import { Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, StyleSheet, TextInput, View } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { chatService, useChats } from '../src/chat/ChatProvider';
 import { newClientId } from '../src/chat/model';
 import { AppText, Icon, Touch } from '../src/components/ui';
 import { useApp } from '../src/data/AppProvider';
+import { shareToKakao } from '../src/data/kakaoShare';
 import { linkSource, type LinkMetadata } from '../src/data/linkMetadata';
 import { loadLinkPreview } from '../src/data/linkPreview';
 import { normalizeUrl } from '../src/data/model';
-import { copyText, readText } from '../src/friends/clipboard';
+import { readText } from '../src/friends/clipboard';
 import { Avatar } from '../src/friends/components';
 import { colors, fonts } from '../src/theme';
 
@@ -123,18 +124,14 @@ function SaveDraft({ initialUrl, initialError }: { initialUrl?: string; initialE
       router.replace({ pathname: '/chat/[id]', params: { id: room.id } });
     });
   }
-  function share() {
+  function shareWithKakao() {
     void run('share', async () => {
       const address = normalizeUrl(url);
       const text = [note.trim(), address].filter(Boolean).join('\n');
-      if (Platform.OS !== 'web') { await Share.share({ message: text }); return; }
-      if (!navigator.share) {
-        await copyText(text);
-        setStatus('링크를 복사했어요. 카카오톡 대화에 붙여넣을 수 있어요.');
-        return;
-      }
-      try { await navigator.share({ text }); }
-      catch (cause) { if (!(cause instanceof Error && cause.name === 'AbortError')) throw cause; }
+      Keyboard.dismiss();
+      const result = await shareToKakao(text);
+      if (result === 'opened') setStatus('카카오톡에서 받을 사람이나 채팅방을 선택해 주세요.');
+      if (result === 'copied') setStatus('링크를 복사했어요. 카카오톡 대화에 붙여넣을 수 있어요.');
     });
   }
   function editLink() {
@@ -144,7 +141,7 @@ function SaveDraft({ initialUrl, initialError }: { initialUrl?: string; initialE
     setStatus('');
   }
   const actionLabel = operation === 'preview' ? '가져오는 중…' : operation === 'save' ? '저장 중…'
-    : preview ? '저장 · 공유' : url.trim() ? '미리보기' : '링크를 입력해 주세요';
+    : preview ? (selectedFriend ? 'MIMO 채팅으로 보내기' : '링크 저장') : url.trim() ? '미리보기' : '링크를 입력해 주세요';
 
   return <KeyboardAvoidingView style={[s.screen, preview && s.imported]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <View style={[s.layout, { paddingTop: Math.max(insets.top + 4, 57), paddingBottom: Math.max(insets.bottom, 12) }]}>
@@ -203,8 +200,8 @@ function SaveDraft({ initialUrl, initialError }: { initialUrl?: string; initialE
       <Pressable accessibilityRole="button" accessibilityLabel={actionLabel} onPress={save} disabled={busy || !url.trim()} style={({ pressed }) => [s.primary, !url.trim() && s.primaryDisabled, pressed && { opacity: 0.75 }]}>
         <AppText weight="semibold" style={[s.primaryText, !url.trim() && s.primaryTextDisabled]}>{actionLabel}</AppText>
       </Pressable>
-      <Touch accessibilityHint="공유 메뉴에서 카카오톡을 선택해 주세요." onPress={share} disabled={busy || !url.trim()} style={s.share}>
-        <AppText style={s.hint}>카카오톡으로도 공유하기 ↗</AppText>
+      <Touch accessibilityHint="받을 사람이나 채팅방은 카카오톡에서 선택해요." onPress={shareWithKakao} disabled={busy || !url.trim()} style={s.share}>
+        <AppText style={s.hint}>카카오톡으로 보내기 ↗</AppText>
       </Touch>
     </View>
   </KeyboardAvoidingView>;
