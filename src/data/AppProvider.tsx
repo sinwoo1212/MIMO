@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
-import { createLink, emptyData, type AppData, type Conversation, type Discovery, type Friend, type Notice, type SharedLink } from './model';
+import { createLink, emptyData, refreshSavedNaverPreview, type AppData, type Conversation, type Discovery, type Friend, type Notice, type SharedLink } from './model';
 import { createRepository } from './repository';
 import { storage } from './storage';
 import { useFriends } from '../friends/FriendProvider';
@@ -39,12 +39,22 @@ export function AppProvider({ children }: PropsWithChildren) {
     async saveLink(url, title, metadata, note) {
       const now = new Date().toISOString();
       const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      setData(await repository.update(current => ({ ...current, links: [createLink(url, title, current.links, id, now, metadata, note), ...current.links] })));
+      setData(await repository.update(current => {
+        const existing = current.links.find(link => link.url === url);
+        const refreshed = existing && refreshSavedNaverPreview(existing, title, metadata);
+        if (refreshed && refreshed !== existing) {
+          return { ...current, links: current.links.map(link => link === existing ? refreshed : link) };
+        }
+        return { ...current, links: [createLink(url, title, current.links, id, now, metadata, note), ...current.links] };
+      }));
     },
     async saveSharedLink({ url, title, metadata, note, tag }) {
       setData(await repository.update(current => {
         const existing = current.links.find(link => link.url === url);
-        if (existing) return { ...current, links: current.links.map(link => link.id === existing.id ? mergeSharedLink(link, tag, note) : link) };
+        if (existing) {
+          const updated = mergeSharedLink(refreshSavedNaverPreview(existing, title, metadata), tag, note);
+          return { ...current, links: current.links.map(link => link === existing ? updated : link) };
+        }
         const link = createLink(url, title, current.links, `${Date.now()}-${Math.random().toString(36).slice(2)}`, new Date().toISOString(), metadata, note);
         return { ...current, links: [{ ...link, tags: [tag] }, ...current.links] };
       }));

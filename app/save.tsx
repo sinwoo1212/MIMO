@@ -9,11 +9,12 @@ import { newClientId } from '../src/chat/model';
 import { AppText, Touch } from '../src/components/ui';
 import { useApp } from '../src/data/AppProvider';
 import { shareToKakao } from '../src/data/kakaoShare';
-import { linkSource, type LinkMetadata } from '../src/data/linkMetadata';
+import { isNaverPreviewPage, linkSource, type LinkMetadata } from '../src/data/linkMetadata';
 import { loadLinkPreview } from '../src/data/linkPreview';
 import { createLinkSender, recipientLabel, shareBody } from '../src/data/linkShare';
 import { shareTags, type ShareTag } from '../src/data/linkTags';
 import { normalizeUrl } from '../src/data/model';
+import { overlayShare } from '../src/data/overlayShare';
 import { readText } from '../src/friends/clipboard';
 import { Avatar } from '../src/friends/components';
 import { useFriends } from '../src/friends/FriendProvider';
@@ -24,6 +25,16 @@ const selectedIcon = require('../assets/figma/share-selected.svg');
 type Preview = { url: string; source: string; metadata?: LinkMetadata };
 type Step = 'link' | 'friends' | 'compose';
 type Operation = 'preview' | 'save' | 'share';
+
+async function fetchPreview(url: string) {
+  if (isNaverPreviewPage(url) && overlayShare?.naverLinkPreview) {
+    try {
+      const metadata = await overlayShare.naverLinkPreview(url);
+      if (metadata?.title) return metadata;
+    } catch { /* An older native receiver can still use the HTML preview. */ }
+  }
+  return loadLinkPreview(url, fetch);
+}
 
 export default function SaveScreen() {
   const { shareRequest, sharedUrl, shareError } = useLocalSearchParams();
@@ -54,6 +65,7 @@ function SaveDraft({ initialUrl, initialError }: { initialUrl?: string; initialE
   const [status, setStatus] = useState('');
   const [error, setError] = useState(initialError);
   const locked = useRef(false);
+  const previewTask = useRef<{ url: string; result: Promise<LinkMetadata | undefined> }>(undefined);
   const latest = useRef({ app, chat });
   latest.current = { app, chat };
   const sender = useRef<ReturnType<typeof createLinkSender> | null>(null);
@@ -72,7 +84,9 @@ function SaveDraft({ initialUrl, initialError }: { initialUrl?: string; initialE
   useEffect(() => {
     if (!initialUrl) return;
     let active = true;
-    void loadLinkPreview(initialUrl, fetch).then(metadata => {
+    const result = fetchPreview(initialUrl);
+    previewTask.current = { url: initialUrl, result };
+    void result.then(metadata => {
       if (active) setPreview(current => current?.url === initialUrl ? { ...current, metadata } : current);
     });
     return () => { active = false; };
@@ -106,13 +120,17 @@ function SaveDraft({ initialUrl, initialError }: { initialUrl?: string; initialE
       }
       const address = normalizeUrl(input);
       Keyboard.dismiss(); setUrl(address);
-      setPreview({ url: address, source: linkSource(new URL(address)), metadata: await loadLinkPreview(address, fetch) });
+      setPreview({ url: address, source: linkSource(new URL(address)), metadata: await fetchPreview(address) });
     });
+  }
+  function metadataFor(item: Preview) {
+    const pending = previewTask.current;
+    return item.metadata ?? (pending?.url === item.url ? pending.result : undefined);
   }
   function send() {
     if (!selectedFriend || !preview || !tag) return;
     void run('save', async () => {
-      const roomId = await sender.current!.send({ friendId: selectedFriend.id, url: preview.url, title, note, tag, metadata: preview.metadata });
+      const roomId = await sender.current!.send({ friendId: selectedFriend.id, url: preview.url, title, note, tag, metadata: await metadataFor(preview) });
       Keyboard.dismiss(); void chat.refresh();
       locked.current = false;
       router.replace({ pathname: '/chat/[id]', params: { id: roomId } });
@@ -121,7 +139,7 @@ function SaveDraft({ initialUrl, initialError }: { initialUrl?: string; initialE
   function saveOnly() {
     if (!preview) return;
     void run('save', async () => {
-      await app.saveLink(preview.url, title, preview.metadata, note);
+      await app.saveLink(preview.url, title, await metadataFor(preview), note);
       locked.current = false; close();
     });
   }

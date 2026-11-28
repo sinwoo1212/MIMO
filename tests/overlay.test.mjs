@@ -70,6 +70,9 @@ test('untrusted friend names are text; WebView has no network, form or external 
 test('overlay receipts validate before local persistence; incomplete/corrupt receipts are not consumed',()=>{
   const receipt={id:'client-id',friendId:'friend',url:'https://example.com',title:'장소',note:'같이 가자',tag:'가고 싶어'};
   assert.equal(parseOverlayReceipts(JSON.stringify([receipt]))[0].url,'https://example.com/');
+  const thumbnailUrl = 'https://search.pstatic.net/venue.jpg';
+  assert.deepEqual(parseOverlayReceipts(JSON.stringify([{ ...receipt, thumbnailUrl }]))[0].metadata, { thumbnailUrl });
+  assert.equal(parseOverlayReceipts(JSON.stringify([{ ...receipt, thumbnailUrl: 'https://pstatic.net.example.org/a.jpg' }]))[0].metadata, undefined);
   for(const changes of [{tag:'bad'},{url:'file:///tmp/a'},{note:'가'.repeat(101)},{id:''}])assert.throws(()=>parseOverlayReceipts(JSON.stringify([{...receipt,...changes}])));
 });
 test('Expo regeneration keeps one dedicated receiver and native assets, preserving other intents',async()=>{

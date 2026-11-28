@@ -1,4 +1,4 @@
-import { linkSource, previewThumbnail, type LinkMetadata } from './linkMetadata.ts';
+import { isNaverFallbackTitle, linkSource, previewThumbnail, type LinkMetadata } from './linkMetadata.ts';
 import { isShareTag, type ShareTag } from './linkTags.ts';
 
 export type SavedLink = { id: string; url: string; title: string; source: string; createdAt: string; thumbnailUrl?: string; note?: string; tags?: ShareTag[] };
@@ -39,6 +39,15 @@ export function createLink(input: string, title: string, existing: SavedLink[], 
     ...(thumbnailUrl ? { thumbnailUrl } : {}),
     ...(savedNote ? { note: savedNote } : {}),
   };
+}
+
+export function refreshSavedNaverPreview(existing: SavedLink, title: string, metadata?: LinkMetadata): SavedLink {
+  if (!isNaverFallbackTitle(existing.url, existing.title)) return existing;
+  const name = [title, metadata?.title].map(value => value?.trim())
+    .find(value => value && !isNaverFallbackTitle(existing.url, value));
+  if (!name) return existing;
+  const thumbnailUrl = previewThumbnail(metadata?.thumbnailUrl);
+  return { ...existing, title: name, ...(thumbnailUrl ? { thumbnailUrl } : {}) };
 }
 
 export function searchLinks(links: SavedLink[], query: string): SavedLink[] {

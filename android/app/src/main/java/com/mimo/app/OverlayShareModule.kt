@@ -10,9 +10,26 @@ import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.UiThreadUtil
 import org.json.JSONObject
+import java.util.concurrent.Executors
 
 internal class OverlayShareModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
+  private val linkPreviews = Executors.newSingleThreadExecutor()
   override fun getName() = "MimoOverlayShare"
+  override fun invalidate() {
+    linkPreviews.shutdownNow()
+    super.invalidate()
+  }
+  @ReactMethod fun naverLinkPreview(url: String, promise: Promise) {
+    linkPreviews.execute {
+      val preview = OverlayLinkPreview.naver(url)
+      promise.resolve(preview?.let {
+        Arguments.createMap().apply {
+          putString("title", it.title)
+          if (it.thumbnailUrl != null) putString("thumbnailUrl", it.thumbnailUrl)
+        }
+      })
+    }
+  }
   @ReactMethod fun status(promise: Promise) {
     promise.resolve(Arguments.createMap().apply {
       putBoolean("enabled", OverlayShareWindow.enabled(context))

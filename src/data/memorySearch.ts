@@ -1,5 +1,5 @@
 import type { Message } from '../chat/types.ts';
-import { linkSource } from './linkMetadata.ts';
+import { isNaverFallbackTitle, linkSource } from './linkMetadata.ts';
 import type { SavedLink } from './model.ts';
 import { webLinks } from './sharedLink.ts';
 
@@ -25,12 +25,13 @@ export function sharedMemories(
       const saved = savedByUrl.get(url);
       const shared = message.link_share?.url === url ? message.link_share : undefined;
       const source = saved?.source ?? linkSource(new URL(url));
+      const useSavedPreview = shared && saved && isNaverFallbackTitle(url, shared.title) && !isNaverFallbackTitle(url, saved.title);
       return {
         id: message.seq + ':' + index,
         url,
-        title: shared?.title || saved?.title || note || url,
+        title: (useSavedPreview ? saved.title : shared?.title) || saved?.title || note || url,
         source,
-        thumbnailUrl: shared?.thumbnailUrl || saved?.thumbnailUrl,
+        thumbnailUrl: (useSavedPreview ? saved.thumbnailUrl : shared?.thumbnailUrl) || saved?.thumbnailUrl,
         tags: shared?.tags || saved?.tags,
         note,
         createdAt: message.created_at,

@@ -2,8 +2,19 @@ package com.mimo.app
 
 import java.net.URI
 
+internal data class OverlaySharedLink(val url: String, val title: String?)
+
 /** Shared by the native sheet and JVM tests; no clipboard or Android dependency. */
 internal object OverlayLinks {
+  private val webLink = Regex("https?://[^\\s<>\"“”‘’]+", RegexOption.IGNORE_CASE)
+  private val naverHosts = setOf(
+    "naver.me", "map.naver.com", "m.map.naver.com", "place.map.naver.com", "m.place.naver.com", "pcmap.place.naver.com",
+    "blog.naver.com", "m.blog.naver.com", "news.naver.com", "n.news.naver.com"
+  )
+  private val naverLabel = Regex("""\[?네이버(?:\s*(?:지도|맵|플레이스|블로그|뉴스))?\]?|naver(?:\s+maps?)?""", RegexOption.IGNORE_CASE)
+  private val naverSharePrefix = Regex("""^\[네이버\s*(?:지도|맵|플레이스|블로그|뉴스)]\s*""")
+  private val naverSuffix = Regex("""\s*[:|–—-]\s*네이버(?:\s*(?:지도|플레이스))?$""")
+  private val whitespace = Regex("""[\s\u001c-\u001f]+""")
   val tags = listOf("사고 싶어", "가고 싶어", "재미있어")
 
   fun normalize(value: String): String {
@@ -16,11 +27,31 @@ internal object OverlayLinks {
   }
 
   fun firstUrl(text: String): String? {
-    for (match in Regex("https?://[^\\s<>\"“”‘’]+", RegexOption.IGNORE_CASE).findAll(text.take(32768))) {
+    for (match in webLink.findAll(text.take(32768))) {
       val address = if (text.trim() == match.value) match.value else match.value.trimEnd(')', ',', '.', ']', '}', ';', '!', '?', '。', '，', '！', '？', '）')
       try { return normalize(address) } catch (_: IllegalArgumentException) { }
     }
     return null
+  }
+
+  fun naverPreviewUri(address: String): URI? = runCatching { URI(address) }.getOrNull()
+    ?.takeIf { it.scheme.equals("https", ignoreCase = true) && it.rawUserInfo == null && it.port == -1 &&
+      it.host?.lowercase() in naverHosts }
+
+  fun naverTitle(value: String?): String? {
+    val title = value?.take(1024)?.replace(whitespace, " ")?.trim()
+      ?.replace(naverSharePrefix, "")?.replace(naverSuffix, "")?.trim()
+    return title?.takeIf { it.isNotEmpty() && !naverLabel.matches(it) && !webLink.containsMatchIn(it) }
+      ?.take(120)?.trimEnd()
+  }
+
+  fun sharedLink(text: String?, subject: String? = null, title: String? = null): OverlaySharedLink? {
+    val body = text?.take(32768) ?: return null
+    val url = firstUrl(body) ?: return null
+    if (naverPreviewUri(url) == null) return OverlaySharedLink(url, null)
+    val prefix = body.take(webLink.find(body)?.range?.first ?: 0)
+    val bodyTitle = prefix.lineSequence().mapNotNull(::naverTitle).firstOrNull()
+    return OverlaySharedLink(url, naverTitle(subject) ?: bodyTitle ?: naverTitle(title))
   }
 }
 

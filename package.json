@@ -5,7 +5,9 @@
   "expo": {
     "autolinking": {
       "ios": {
-        "exclude": ["expo-sharing"]
+        "exclude": [
+          "expo-sharing"
+        ]
       },
       "android": {
         "buildFromSource": [
@@ -17,7 +19,7 @@
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start",
-    "android": "expo run:android",
+    "android": "expo run:android --device Pixel_10a",
     "ios": "expo run:ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
