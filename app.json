@@ -27,7 +27,7 @@
       "expo-font",
       "expo-secure-store",
       ["expo-sharing", {
-        "android": { "enabled": true, "singleShareMimeTypes": ["text/plain"] }
+        "android": { "enabled": false }
       }],
       ["expo-splash-screen", {
         "backgroundColor": "#000000",
@@ -35,7 +35,8 @@
         "imageWidth": 175,
         "dark": { "backgroundColor": "#000000" }
       }],
-      "./plugins/withAndroidProjectName.cjs"
+      "./plugins/withAndroidProjectName.cjs",
+      "./plugins/withAndroidOverlayShare.cjs"
     ]
   }
 }

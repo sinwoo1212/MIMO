@@ -23,13 +23,15 @@ export function sharedMemories(
     const note = [...memoParts, message.body.slice(offset)].join(' ').replace(/\s+/gu, ' ').trim();
     return [...new Set(links.map(link => link.url))].map((url, index) => {
       const saved = savedByUrl.get(url);
+      const shared = message.link_share?.url === url ? message.link_share : undefined;
       const source = saved?.source ?? linkSource(new URL(url));
       return {
         id: message.seq + ':' + index,
         url,
-        title: saved?.title || note || url,
+        title: shared?.title || saved?.title || note || url,
         source,
-        thumbnailUrl: saved?.thumbnailUrl,
+        thumbnailUrl: shared?.thumbnailUrl || saved?.thumbnailUrl,
+        tags: shared?.tags || saved?.tags,
         note,
         createdAt: message.created_at,
         direction: message.sender_id === userId ? 'sent' : 'received',
@@ -40,8 +42,8 @@ export function sharedMemories(
 
 export function searchMemories(memories: readonly Memory[], query: string): Memory[] {
   const keywords = query.toLocaleLowerCase().trim().split(/\s+/u).filter(Boolean);
-  return memories.filter(({ title, source, url, note }) => {
-    const searchable = [title, source, url, note].join(' ').toLocaleLowerCase();
+  return memories.filter(({ title, source, url, note, tags }) => {
+    const searchable = [title, source, url, note, ...(tags ?? [])].join(' ').toLocaleLowerCase();
     return keywords.every(keyword => searchable.includes(keyword));
   });
 }

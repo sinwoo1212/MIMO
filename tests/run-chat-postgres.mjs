@@ -35,7 +35,9 @@ try {
   }
   run("insert into public.mimo_friendships(user_low,user_high) values('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002')");
   for (let i=0; i<2; i++) execFileSync(executable('psql'), [...args, '-q', '-f', join(root, 'supabase/migrations/202611240003_direct_chat.sql')], options);
+  for (let i=0; i<2; i++) execFileSync(executable('psql'), [...args, '-q', '-f', join(root, 'supabase/migrations/202611280001_link_share.sql')], options);
   execFileSync(executable('psql'), [...args, '-q', '-f', join(root, 'supabase/tests/chat_flow.sql')], options);
+  execFileSync(executable('psql'), [...args, '-q', '-f', join(root, 'supabase/tests/link_share.sql')], options);
   const room = run("select id from public.mimo_chat_rooms where user_high='00000000-0000-0000-0000-000000000002'");
   const prefix = "set role authenticated; set request.jwt.claim.sub='00000000-0000-0000-0000-000000000002'; ";
   const concurrent = promisify(execFile);

@@ -1,86 +1,97 @@
 import { useEffect, useRef, useState } from 'react';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { fetch } from 'expo/fetch';
 import { Image } from 'expo-image';
-import { Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { chatService, useChats } from '../src/chat/ChatProvider';
 import { newClientId } from '../src/chat/model';
-import { AppText, Icon, Touch } from '../src/components/ui';
+import { AppText, Touch } from '../src/components/ui';
 import { useApp } from '../src/data/AppProvider';
 import { shareToKakao } from '../src/data/kakaoShare';
 import { linkSource, type LinkMetadata } from '../src/data/linkMetadata';
 import { loadLinkPreview } from '../src/data/linkPreview';
+import { createLinkSender, recipientLabel, shareBody } from '../src/data/linkShare';
+import { shareTags, type ShareTag } from '../src/data/linkTags';
 import { normalizeUrl } from '../src/data/model';
 import { readText } from '../src/friends/clipboard';
 import { Avatar } from '../src/friends/components';
+import { useFriends } from '../src/friends/FriendProvider';
 import { colors, fonts } from '../src/theme';
 
 const linkIcon = require('../assets/figma/save-link.svg');
-const closeIcon = require('../assets/figma/save-close.svg');
-
+const selectedIcon = require('../assets/figma/share-selected.svg');
 type Preview = { url: string; source: string; metadata?: LinkMetadata };
+type Step = 'link' | 'friends' | 'compose';
 type Operation = 'preview' | 'save' | 'share';
-
-function PreviewThumbnail({ url }: { url?: string }) {
-  const [failed, setFailed] = useState(false);
-  return <View style={s.thumbnail}>
-    {url && !failed
-      ? <Image source={url} style={StyleSheet.absoluteFill} contentFit="cover" onError={() => setFailed(true)} accessible={false} />
-      : <Image source={linkIcon} style={s.linkIcon} contentFit="contain" accessible={false} />}
-  </View>;
-}
 
 export default function SaveScreen() {
   const { shareRequest, sharedUrl, shareError } = useLocalSearchParams();
   let initialUrl: string | undefined;
   if (typeof sharedUrl === 'string' && sharedUrl.length <= 8192) {
-    try { initialUrl = normalizeUrl(sharedUrl); } catch { /* Treat invalid deep-link parameters as empty. */ }
+    try { initialUrl = normalizeUrl(sharedUrl); } catch { /* Show manual input for invalid links. */ }
   }
   const initialError = shareError === 'no-link' ? '공유된 내용에서 웹 링크를 찾을 수 없어요.'
     : shareError === 'no-copied-link' ? '복사한 웹 링크가 없어요. 링크를 다시 복사해 주세요.' : '';
-  return <SaveDraft key={typeof shareRequest === 'string' ? shareRequest : 'manual'}
-    initialUrl={initialUrl} initialError={initialError} />;
+  return <SaveDraft key={typeof shareRequest === 'string' ? shareRequest : 'manual'} initialUrl={initialUrl} initialError={initialError} />;
 }
 
 function SaveDraft({ initialUrl, initialError }: { initialUrl?: string; initialError: string }) {
   const insets = useSafeAreaInsets();
-  const { data, friends, saveLink } = useApp();
-  const { chats, refresh } = useChats();
+  const { height } = useWindowDimensions();
+  const navigation = useNavigation();
+  const app = useApp();
+  const social = useFriends();
+  const chat = useChats();
+  const [step, setStep] = useState<Step>(initialUrl ? 'friends' : 'link');
   const [url, setUrl] = useState(initialUrl ?? '');
   const [title, setTitle] = useState('');
   const [note, setNote] = useState('');
-  const [preview, setPreview] = useState<Preview | undefined>(() => initialUrl
-    ? { url: initialUrl, source: linkSource(new URL(initialUrl)) }
-    : undefined);
+  const [tag, setTag] = useState<ShareTag>();
+  const [preview, setPreview] = useState<Preview | undefined>(() => initialUrl ? { url: initialUrl, source: linkSource(new URL(initialUrl)) } : undefined);
   const [selectedId, setSelectedId] = useState<string>();
-  const [operation, setOperation] = useState<Operation | undefined>(initialUrl ? 'preview' : undefined);
+  const [operation, setOperation] = useState<Operation>();
   const [status, setStatus] = useState('');
   const [error, setError] = useState(initialError);
-  const locked = useRef(!!initialUrl);
-  const pendingSend = useRef(new Map<string, string>());
+  const locked = useRef(false);
+  const latest = useRef({ app, chat });
+  latest.current = { app, chat };
+  const sender = useRef<ReturnType<typeof createLinkSender> | null>(null);
+  if (!sender.current) sender.current = createLinkSender({
+    async roomFor(friendId) {
+      return (latest.current.chat.chats.find(room => room.peer.id === friendId)
+        ?? (await chatService.list()).find(room => room.peer.id === friendId))?.id;
+    },
+    save: draft => latest.current.app.saveSharedLink(draft),
+    send: (roomId, body, clientId, link) => chatService.sendLink(roomId, body, clientId, link),
+    newId: newClientId,
+  });
   const busy = operation !== undefined;
-  const selectedFriend = friends.find(friend => friend.id === selectedId);
+  const selectedFriend = app.friends.find(friend => friend.id === selectedId);
 
   useEffect(() => {
     if (!initialUrl) return;
     let active = true;
     void loadLinkPreview(initialUrl, fetch).then(metadata => {
-      if (!active) return;
-      setPreview({ url: initialUrl, source: linkSource(new URL(initialUrl)), metadata });
-      locked.current = false;
-      setOperation(undefined);
+      if (active) setPreview(current => current?.url === initialUrl ? { ...current, metadata } : current);
     });
     return () => { active = false; };
   }, [initialUrl]);
+  useEffect(() => {
+    const stop = navigation.addListener('beforeRemove', event => { if (locked.current) event.preventDefault(); });
+    const back = BackHandler.addEventListener('hardwareBackPress', () => locked.current);
+    return () => { stop(); back.remove(); };
+  }, [navigation]);
 
-  function close() { if (router.canGoBack()) router.back(); else router.replace('/'); }
+  function close() {
+    if (locked.current) return;
+    Keyboard.dismiss();
+    if (router.canGoBack()) router.back(); else router.replace('/home');
+  }
   async function run(next: Operation, work: () => Promise<void>) {
     if (locked.current) return;
     locked.current = true;
-    setOperation(next);
-    setStatus('');
-    setError('');
+    setOperation(next); setStatus(''); setError('');
     try { await work(); }
     catch (cause) { setError(cause instanceof Error ? cause.message : '잠시 후 다시 시도해 주세요.'); }
     finally { locked.current = false; setOperation(undefined); }
@@ -94,157 +105,166 @@ function SaveDraft({ initialUrl, initialError }: { initialUrl?: string; initialE
         if (!input.trim()) throw new Error('복사한 링크가 없어요.');
       }
       const address = normalizeUrl(input);
-      Keyboard.dismiss();
-      setUrl(address);
+      Keyboard.dismiss(); setUrl(address);
       setPreview({ url: address, source: linkSource(new URL(address)), metadata: await loadLinkPreview(address, fetch) });
     });
   }
-  function save() {
-    if (!preview) { importLink(); return; }
+  function send() {
+    if (!selectedFriend || !preview || !tag) return;
     void run('save', async () => {
-      const { url: address, metadata } = preview;
-      if (!selectedFriend) {
-        await saveLink(address, title, metadata, note);
-        close();
-        return;
-      }
-      const room = chats.find(chat => chat.peer.id === selectedFriend.id)
-        ?? (await chatService.list()).find(chat => chat.peer.id === selectedFriend.id);
-      if (!room) throw new Error('친구의 채팅방을 찾을 수 없어요. 잠시 후 다시 시도해 주세요.');
-      const body = [note.trim(), address].filter(Boolean).join('\n');
-      if (body.length > 4000) throw new Error('링크와 메모를 4000자 이내로 줄여 주세요.');
-      if (!data.links.some(link => link.url === address)) await saveLink(address, title, metadata, note);
-      const key = `${room.id}:\n${body}`;
-      const clientId = pendingSend.current.get(key) ?? newClientId();
-      pendingSend.current.set(key, clientId);
-      try { await chatService.send(room.id, body, clientId); }
-      catch { throw new Error('링크는 저장됐어요. 친구에게 보내지 못했으니 다시 시도해 주세요.'); }
-      pendingSend.current.delete(key);
-      void refresh();
-      router.replace({ pathname: '/chat/[id]', params: { id: room.id } });
+      const roomId = await sender.current!.send({ friendId: selectedFriend.id, url: preview.url, title, note, tag, metadata: preview.metadata });
+      Keyboard.dismiss(); void chat.refresh();
+      locked.current = false;
+      router.replace({ pathname: '/chat/[id]', params: { id: roomId } });
+    });
+  }
+  function saveOnly() {
+    if (!preview) return;
+    void run('save', async () => {
+      await app.saveLink(preview.url, title, preview.metadata, note);
+      locked.current = false; close();
     });
   }
   function shareWithKakao() {
     void run('share', async () => {
-      const address = normalizeUrl(url);
-      const text = [note.trim(), address].filter(Boolean).join('\n');
       Keyboard.dismiss();
-      const result = await shareToKakao(text);
+      const result = await shareToKakao(shareBody(url, note));
       if (result === 'opened') setStatus('카카오톡에서 받을 사람이나 채팅방을 선택해 주세요.');
       if (result === 'copied') setStatus('링크를 복사했어요. 카카오톡 대화에 붙여넣을 수 있어요.');
     });
   }
-  function editLink() {
-    setPreview(undefined);
-    setTitle('');
-    setError('');
-    setStatus('');
-  }
-  const actionLabel = operation === 'preview' ? '가져오는 중…' : operation === 'save' ? '저장 중…'
-    : preview ? (selectedFriend ? 'MIMO 채팅으로 보내기' : '링크 저장') : url.trim() ? '미리보기' : '링크를 입력해 주세요';
+  function changeStep(next: Step) { if (!locked.current) { Keyboard.dismiss(); setError(''); setStatus(''); setStep(next); } }
+  const label = recipientLabel(selectedFriend?.name);
 
-  return <KeyboardAvoidingView style={[s.screen, preview && s.imported]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-    <View style={[s.layout, { paddingTop: Math.max(insets.top + 4, 57), paddingBottom: Math.max(insets.bottom, 12) }]}>
+  return <KeyboardAvoidingView style={s.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <Pressable accessibilityLabel="공유 모달 닫기" accessibilityRole="button" style={s.backdrop} onPress={close} disabled={busy} />
+    <View accessibilityViewIsModal style={[s.sheet, { maxHeight: height - insets.top - 12, paddingBottom: Math.max(30, insets.bottom + 12), paddingTop: step === 'compose' ? 24 : 20, gap: step === 'compose' ? 24 : 20 }]}>
       <View style={s.header}>
-        <AppText weight="bold" style={s.title}>링크 저장</AppText>
-        <Touch accessibilityLabel="닫기" onPress={close} disabled={busy} style={s.close}>
-          <Image source={closeIcon} style={s.closeIcon} contentFit="contain" accessible={false} />
-        </Touch>
+        <AppText accessibilityRole="header" weight="bold" style={s.title}>{step === 'link' ? '링크 저장' : '친구에게 보내기'}</AppText>
+        <Touch accessibilityLabel="닫기" disabled={busy} onPress={close} style={s.close}><AppText style={s.closeText}>✕</AppText></Touch>
       </View>
-      <ScrollView style={s.form} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
-        {preview ? <View style={s.importSummary}>
-          <Touch accessibilityLabel="링크 주소 수정" accessibilityHint="누르면 링크 주소를 다시 입력할 수 있어요." onPress={editLink} disabled={busy} style={s.importSource}>
-            <Image source={linkIcon} style={s.linkIcon} contentFit="contain" accessible={false} />
-            <AppText style={s.hint}>{preview.source}에서 가져왔어요</AppText>
-          </Touch>
-          <View style={s.previewCard}>
-            <PreviewThumbnail key={preview.metadata?.thumbnailUrl ?? preview.url} url={preview.metadata?.thumbnailUrl} />
+      <ScrollView style={s.scroll} contentContainerStyle={[s.content, { gap: step === 'compose' ? 24 : 20 }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+        {step === 'link' && <>
+          <View style={s.urlField}>
+            <TextInput accessibilityLabel="링크 주소" placeholder="링크를 붙여넣어 주세요" placeholderTextColor={colors.muted} value={url}
+              onChangeText={value => { setUrl(value); setPreview(undefined); setError(''); }} autoCapitalize="none" autoCorrect={false} keyboardType="url" returnKeyType="go"
+              onSubmitEditing={() => importLink()} editable={!busy} style={s.urlInput} />
+            <Touch accessibilityLabel="붙여넣기" disabled={busy} onPress={() => importLink(true)}><AppText weight="semibold">붙여넣기</AppText></Touch>
+          </View>
+          {preview ? <View style={s.previewCard}>
+            <Image source={preview.metadata?.thumbnailUrl ? { uri: preview.metadata.thumbnailUrl } : linkIcon} style={s.thumbnail} contentFit="contain" accessible={false} />
             <View style={s.previewText}>
-              <AppText numberOfLines={1} style={s.previewMeta}>{preview.source} · {new URL(preview.url).hostname}</AppText>
-              <TextInput accessibilityLabel="링크 제목" accessibilityHint="선택 사항. 비워 두면 미리보기 제목으로 저장돼요." placeholder={preview.metadata?.title || preview.source} placeholderTextColor={colors.text} value={title} onChangeText={setTitle}
-                maxLength={120} multiline editable={!busy} style={s.previewTitle} />
-              <AppText numberOfLines={1} style={s.previewMeta}>{preview.url}</AppText>
+              <AppText style={s.caption}>{preview.source}</AppText>
+              <TextInput accessibilityLabel="링크 제목" value={title} onChangeText={setTitle} placeholder={preview.metadata?.title || preview.source} placeholderTextColor={colors.text} maxLength={120} editable={!busy} style={s.linkTitle} />
+              <AppText numberOfLines={1} style={s.caption}>{preview.url}</AppText>
+            </View>
+          </View> : <Primary label={operation === 'preview' ? '가져오는 중…' : '미리보기'} disabled={busy || !url.trim()} onPress={() => importLink()} />}
+          {preview && <>
+            <Primary label="친구에게 보내기" disabled={busy} onPress={() => changeStep('friends')} />
+            <Touch disabled={busy} onPress={saveOnly}><AppText weight="semibold">{operation === 'save' ? '저장 중…' : '나에게 링크 저장'}</AppText></Touch>
+          </>}
+        </>}
+        {step === 'friends' && <>
+          <View style={s.friendList}>
+            {app.friends.map(friend => <Touch key={friend.id} accessibilityLabel={friend.name} accessibilityState={{ selected: friend.id === selectedId, disabled: busy }}
+              disabled={busy} onPress={() => setSelectedId(friend.id)} style={s.friendRow}>
+              <Avatar profile={friend} size={48} />
+              <View style={s.friendInfo}><AppText weight="semibold" style={s.friendName}>{friend.name}</AppText><AppText style={s.caption}>MIMO 친구</AppText></View>
+              {friend.id === selectedId && <Image source={selectedIcon} style={s.check} accessible={false} />}
+            </Touch>)}
+            {!social.ready && <AppText style={s.caption}>친구를 불러오는 중이에요.</AppText>}
+            {social.error && <Touch disabled={busy || social.refreshing} onPress={() => { void social.refresh(); }}><AppText style={s.error}>친구 목록 다시 불러오기</AppText></Touch>}
+            {social.ready && !social.error && !app.friends.length && <View style={s.empty}>
+              <AppText>링크를 보낼 친구를 추가해 주세요.</AppText>
+              <Touch onPress={() => router.push('/invite')}><AppText weight="semibold">친구 추가</AppText></Touch>
+            </View>}
+          </View>
+          <Primary label={label} disabled={busy || !selectedFriend || !preview} onPress={() => changeStep('compose')} />
+          <Touch accessibilityHint="받을 사람은 카카오톡에서 선택해요." disabled={busy || !url.trim()} onPress={shareWithKakao} style={s.secondary}><AppText weight="semibold" style={s.buttonLabel}>카카오톡 친구에게 공유</AppText></Touch>
+        </>}
+        {step === 'compose' && <>
+          <Touch accessibilityLabel="친구 다시 선택" accessibilityHint="이전 단계로 돌아가요." disabled={busy} onPress={() => changeStep('friends')} style={s.recipient}>
+            {selectedFriend ? <>
+              <View style={s.recipientAvatar}><Avatar profile={selectedFriend} size={52} /><AppText weight="medium" numberOfLines={1} style={s.avatarName}>{selectedFriend.name}</AppText></View>
+              <View style={s.recipientInfo}><AppText weight="semibold" style={s.friendName}>{selectedFriend.name}에게 보내요</AppText><AppText style={s.detailCaption}>선택한 콘텐츠와 함께 전달돼요.</AppText></View>
+            </> : <AppText>친구를 다시 선택해 주세요.</AppText>}
+          </Touch>
+          <View style={s.section}>
+            <AppText weight="semibold" style={s.sectionTitle}>태그</AppText>
+            <View accessibilityRole="radiogroup" style={s.tags}>
+              {shareTags.map(value => <Touch key={value} accessibilityRole="radio" accessibilityLabel={value} accessibilityState={{ checked: tag === value, disabled: busy }}
+                disabled={busy} onPress={() => setTag(value)} style={[s.tag, tag === value && s.selectedTag]}>
+                <AppText weight="medium" style={[s.tagText, tag === value && s.selectedTagText]}>{value}</AppText>
+              </Touch>)}
+            </View>
+            <AppText style={s.detailCaption}>보내고 싶은 마음을 골라주세요.</AppText>
+          </View>
+          <View style={s.section}>
+            <View style={s.memoHeading}><AppText weight="semibold" style={s.sectionTitle}>한 줄 메모</AppText><AppText style={s.detailCaption}>선택</AppText></View>
+            <View style={s.memoBox}>
+              <TextInput accessibilityLabel="한 줄 메모" placeholder="함께 보내고 싶은 말을 적어보세요." placeholderTextColor="#696E79" value={note}
+                onChangeText={setNote} maxLength={100} editable={!busy} multiline textAlignVertical="top" style={s.memo} />
+              <AppText style={[s.detailCaption, s.counter]}>{note.length} / 100</AppText>
             </View>
           </View>
-        </View> : <>
-          <View style={s.intro}>
-            <AppText weight="bold" style={s.sectionTitle}>저장할 링크를 입력해 주세요</AppText>
-            <AppText style={s.hint}>마음에 드는 장소를 친구들과 함께 모아보세요.</AppText>
-          </View>
-          <View style={s.urlField}>
-            <Image source={linkIcon} style={s.linkIcon} contentFit="contain" accessible={false} />
-            <TextInput accessibilityLabel="링크 주소" placeholder="링크를 붙여넣어 주세요" placeholderTextColor={colors.muted} value={url} onChangeText={value => { setUrl(value); setError(''); }} autoCapitalize="none" autoCorrect={false} keyboardType="url" returnKeyType="go" onSubmitEditing={() => importLink()} editable={!busy} style={s.urlInput} />
-            <Touch accessibilityLabel="붙여넣기" onPress={() => importLink(true)} disabled={busy} style={s.paste}>
-              <AppText weight="semibold" style={s.smallButton}>붙여넣기</AppText>
-            </Touch>
-          </View>
-          <AppText style={s.hint}>Instagram, 네이버지도 등 링크를 담을 수 있어요.</AppText>
+          <Primary label={operation === 'save' ? '보내는 중…' : label} disabled={busy || !tag || !selectedFriend || !preview} onPress={send} />
         </>}
-        <AppText weight="bold" style={s.sectionTitle}>어디에 담을까요?</AppText>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[s.friendStrip, preview && s.importedStrip]} keyboardShouldPersistTaps="handled">
-          {friends.map(friend => <Touch key={friend.id} accessibilityLabel={friend.name} accessibilityState={{ selected: selectedId === friend.id, disabled: busy }}
-            onPress={() => setSelectedId(id => id === friend.id ? undefined : friend.id)} disabled={busy} style={s.friend}>
-            <View style={[s.avatarRing, selectedId === friend.id && s.selected]}><Avatar profile={friend} /></View>
-            <AppText weight="medium" numberOfLines={1} style={s.friendLabel}>{friend.name}</AppText>
-          </Touch>)}
-          {(!preview || !friends.length) && <Touch accessibilityLabel="친구 추가" onPress={() => router.push('/invite')} disabled={busy} style={s.friend}>
-            <View style={s.avatarRing}><View style={s.add}><Icon name="plus" /></View></View>
-            <AppText weight="medium" style={s.friendLabel}>추가</AppText>
-          </Touch>}
-        </ScrollView>
-        <TextInput accessibilityLabel="한마디 남기기" placeholder="+ 한마디 남기기 (선택)" placeholderTextColor={colors.muted} value={note} onChangeText={setNote} maxLength={280} editable={!busy} style={[s.note, preview && s.noteImported]} />
-        <AppText style={s.hint}>{selectedFriend ? `${selectedFriend.name}에게 MIMO 채팅으로 공유해요.` : '친구를 고르면 함께 저장하고 공유해요.'}</AppText>
-        {error ? <AppText accessibilityRole="alert" accessibilityLiveRegion="polite" style={[s.hint, s.error]}>{error}</AppText> : null}
-        {status ? <AppText accessibilityLiveRegion="polite" style={s.hint}>{status}</AppText> : null}
+        {!!error && <AppText accessibilityRole="alert" accessibilityLiveRegion="polite" style={s.error}>{error}</AppText>}
+        {!!status && <AppText accessibilityLiveRegion="polite" style={s.detailCaption}>{status}</AppText>}
       </ScrollView>
-      <Pressable accessibilityRole="button" accessibilityLabel={actionLabel} onPress={save} disabled={busy || !url.trim()} style={({ pressed }) => [s.primary, !url.trim() && s.primaryDisabled, pressed && { opacity: 0.75 }]}>
-        <AppText weight="semibold" style={[s.primaryText, !url.trim() && s.primaryTextDisabled]}>{actionLabel}</AppText>
-      </Pressable>
-      <Touch accessibilityHint="받을 사람이나 채팅방은 카카오톡에서 선택해요." onPress={shareWithKakao} disabled={busy || !url.trim()} style={s.share}>
-        <AppText style={s.hint}>카카오톡으로 보내기 ↗</AppText>
-      </Touch>
     </View>
   </KeyboardAvoidingView>;
 }
 
+function Primary({ label, disabled, onPress }: { label: string; disabled: boolean; onPress(): void }) {
+  return <Touch accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} style={[s.primary, disabled && s.disabled]}>
+    <AppText weight="semibold" numberOfLines={1} style={[s.buttonLabel, s.primaryText]}>{label}</AppText>
+  </Touch>;
+}
+
 const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background },
-  imported: { backgroundColor: colors.surface },
-  layout: { flex: 1, width: '100%', maxWidth: 480, alignSelf: 'center', paddingHorizontal: 24 },
-  header: { height: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  title: { fontSize: 20, lineHeight: 28 },
-  close: { marginRight: -12 },
-  closeIcon: { width: 20, height: 20 },
-  linkIcon: { width: 16, height: 16 },
-  form: { flex: 1 },
-  content: { paddingTop: 14, paddingBottom: 20, gap: 10 },
-  intro: { gap: 6 },
-  sectionTitle: { fontSize: 18, lineHeight: 25, marginTop: 2 },
-  hint: { color: colors.muted, fontSize: 12, lineHeight: 17 },
-  urlField: { minHeight: 56, backgroundColor: colors.surface, borderRadius: 18, paddingLeft: 16, paddingRight: 4, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  urlInput: { flex: 1, minWidth: 0, minHeight: 48, color: colors.text, fontFamily: fonts.regular, fontSize: 14 },
-  paste: { minWidth: 84, borderRadius: 14, backgroundColor: colors.background, paddingHorizontal: 8 },
-  smallButton: { fontSize: 12 },
-  importSummary: { gap: 18, paddingBottom: 4 },
-  importSource: { minHeight: 24, flexDirection: 'row', alignSelf: 'flex-start', justifyContent: 'flex-start', gap: 10 },
-  previewCard: { minHeight: 100, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 14 },
-  thumbnail: { width: 82, height: 88, borderRadius: 17, backgroundColor: colors.background, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  overlay: { flex: 1, justifyContent: 'flex-end' },
+  backdrop: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: 'rgba(0,0,0,0.28)' },
+  sheet: { width: '100%', maxWidth: 480, flexShrink: 1, alignSelf: 'center', backgroundColor: colors.surface, borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 24, gap: 24 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 12, height: 32 },
+  title: { flex: 1, fontSize: 22, lineHeight: 31 },
+  close: { marginRight: -10, marginVertical: -6 },
+  closeText: { fontSize: 22, lineHeight: 32, color: '#696E79' },
+  scroll: { flexGrow: 0, flexShrink: 1 },
+  content: { gap: 24 },
+  friendList: { gap: 20 },
+  friendRow: { flexDirection: 'row', justifyContent: 'flex-start', gap: 12, paddingVertical: 8, minHeight: 64 },
+  friendInfo: { flex: 1, gap: 4 },
+  friendName: { fontSize: 16, lineHeight: 23 },
+  caption: { fontSize: 12, lineHeight: 17, color: colors.muted },
+  detailCaption: { fontSize: 12, lineHeight: 17, color: '#696E79' },
+  check: { width: 24, height: 24 },
+  recipient: { flexDirection: 'row', justifyContent: 'flex-start', gap: 16, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 18, backgroundColor: '#F7F8FA' },
+  recipientAvatar: { width: 58, alignItems: 'center', gap: 6 },
+  avatarName: { fontSize: 12, lineHeight: 17, maxWidth: 58 },
+  recipientInfo: { flex: 1, gap: 4 },
+  section: { gap: 12 },
+  sectionTitle: { fontSize: 16, lineHeight: 23 },
+  tags: { flexDirection: 'row', gap: 8 },
+  tag: { flex: 1, minWidth: 0, minHeight: 38, paddingVertical: 10, borderRadius: 99, backgroundColor: colors.surface },
+  selectedTag: { backgroundColor: colors.text },
+  tagText: { fontSize: 13, lineHeight: 18, color: '#73777E' },
+  selectedTagText: { color: colors.surface },
+  memoHeading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  memoBox: { borderWidth: 1, borderColor: '#E3E5E9', borderRadius: 16, backgroundColor: '#F7F8FA', paddingHorizontal: 16, paddingTop: 16, paddingBottom: 12, gap: 12 },
+  memo: { minHeight: 44, padding: 0, fontSize: 14, lineHeight: 20, fontFamily: fonts.regular, color: colors.text },
+  counter: { textAlign: 'right' },
+  primary: { minHeight: 54, paddingHorizontal: 20, paddingVertical: 16, borderRadius: 18, backgroundColor: colors.black },
+  buttonLabel: { fontSize: 16, lineHeight: 22 },
+  primaryText: { color: colors.surface },
+  disabled: { opacity: 0.4 },
+  secondary: { paddingVertical: 16, minHeight: 54, borderRadius: 18 },
+  error: { color: colors.error, fontSize: 13, lineHeight: 19 },
+  empty: { gap: 12, paddingVertical: 12 },
+  urlField: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 18, backgroundColor: '#F7F8FA', paddingHorizontal: 12 },
+  urlInput: { flex: 1, minHeight: 54, color: colors.text, fontFamily: fonts.regular, fontSize: 14 },
+  previewCard: { flexDirection: 'row', gap: 14, alignItems: 'center' },
+  thumbnail: { width: 64, height: 64, borderRadius: 16, backgroundColor: '#F7F8FA' },
   previewText: { flex: 1, gap: 4 },
-  previewMeta: { color: colors.muted, fontSize: 11, lineHeight: 16 },
-  previewTitle: { minHeight: 38, maxHeight: 57, padding: 0, color: colors.text, fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20 },
-  friendStrip: { gap: 16, alignItems: 'flex-start', paddingVertical: 5 },
-  importedStrip: { flexGrow: 1, justifyContent: 'space-between' },
-  friend: { width: 58, gap: 3, justifyContent: 'flex-start' },
-  avatarRing: { width: 58, height: 58, borderRadius: 29, borderWidth: 2, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
-  selected: { borderColor: colors.text },
-  friendLabel: { fontSize: 12, lineHeight: 17, textAlign: 'center', width: 58 },
-  add: { width: 52, height: 52, borderRadius: 26, backgroundColor: '#CED1D3', alignItems: 'center', justifyContent: 'center' },
-  note: { minHeight: 44, borderRadius: 18, backgroundColor: colors.surface, paddingHorizontal: 18, color: colors.text, fontFamily: fonts.regular, fontSize: 14, marginBottom: 4 },
-  noteImported: { marginTop: 6 },
-  error: { color: colors.error },
-  primary: { minHeight: 54, backgroundColor: colors.black, borderRadius: 18, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
-  primaryDisabled: { backgroundColor: '#E4E6E9' },
-  primaryText: { color: colors.surface, fontSize: 16, lineHeight: 22 },
-  primaryTextDisabled: { color: colors.muted },
-  share: { minHeight: 39 },
+  linkTitle: { fontSize: 15, fontFamily: fonts.semibold, color: colors.text, padding: 0, minHeight: 32 },
 });

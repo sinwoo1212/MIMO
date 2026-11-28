@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { Chat, Message } from './types.ts';
+import type { Chat, Message, MessageLink } from './types.ts';
 
 export function createChatService(client: SupabaseClient | null) {
   async function rpc<T>(name: string, args?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
@@ -20,6 +20,8 @@ export function createChatService(client: SupabaseClient | null) {
       return rpc<Message>('send_mimo_message', { chat_id: roomId, message_body: body.trim(), dedupe_id: clientId }, signal);
     },
     read: (roomId: string, seq: number, signal?: AbortSignal) => rpc<void>('read_mimo_chat', { chat_id: roomId, through_seq: seq }, signal),
+    sendLink: (roomId: string, body: string, clientId: string, link: MessageLink) =>
+      rpc<Message>('send_mimo_link', { chat_id: roomId, message_body: body, dedupe_id: clientId, link_data: link }),
     watch(userId: string, changed: () => void, roomId?: string): () => void {
       if (!client) return () => {};
       const channel = client.channel(`mimo-chat-${userId}-${roomId ?? 'list'}`);

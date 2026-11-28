@@ -17,7 +17,7 @@ import com.facebook.react.uimanager.ViewManager
 
 class CopiedLinkPackage : ReactPackage {
   override fun createNativeModules(context: ReactApplicationContext): List<NativeModule> =
-    listOf(CopiedLinkModule(context), KakaoShareModule(context))
+    listOf(CopiedLinkModule(context), KakaoShareModule(context), OverlayShareModule(context))
 
   override fun createViewManagers(context: ReactApplicationContext): List<ViewManager<*, *>> = emptyList()
 }

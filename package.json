@@ -25,6 +25,8 @@
     "test:social:postgres": "node tests/run-social-postgres.mjs",
     "test:chat:postgres": "node tests/run-chat-postgres.mjs",
     "test:chat:offline": "node tests/run-chat-offline.mjs",
+    "test:link-share:postgres": "node tests/run-link-share-postgres.mjs",
+    "test:overlay:native": "node tests/run-overlay-native.mjs",
     "export:web": "expo export --platform web"
   },
   "dependencies": {

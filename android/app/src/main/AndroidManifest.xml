@@ -34,7 +34,9 @@
         <category android:name="android.intent.category.BROWSABLE"/>
         <data android:scheme="mimo"/>
       </intent-filter>
-      <intent-filter android:autoVerify="false" expo-sharing-intent-filters="true">
+    </activity>
+    <activity android:name=".OverlayShareActivity" android:exported="true" android:theme="@style/Theme.Mimo.ShareOverlay" android:excludeFromRecents="true" android:taskAffinity="" android:windowSoftInputMode="adjustResize">
+      <intent-filter>
         <action android:name="android.intent.action.SEND"/>
         <category android:name="android.intent.category.DEFAULT"/>
         <data android:mimeType="text/plain"/>
