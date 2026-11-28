@@ -7,7 +7,8 @@ export function mapSession(session: SupabaseSession, user: User = session.user):
   if (!session.expires_at || !user.id) throw new Error('로그인 정보를 확인할 수 없어요. 다시 로그인해주세요.');
   return { userId: user.id, expiresAt: session.expires_at * 1000,
     username: typeof user.user_metadata?.username === 'string' ? user.user_metadata.username : undefined,
-    nickname: typeof user.user_metadata?.nickname === 'string' ? user.user_metadata.nickname : undefined };
+    nickname: typeof user.user_metadata?.nickname === 'string' ? user.user_metadata.nickname : undefined,
+    ...(user.identities?.some(identity => identity.provider === 'kakao') ? { kakaoLinked: true } : {}) };
 }
 function authError(error: { code?: string; message?: string }): Error {
   const messages: Record<string, string> = {

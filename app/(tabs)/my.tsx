@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { Switch, TextInput, View } from 'react-native';
 import { AppText, Button, Icon, Screen, styles } from '../../src/components/ui';
 import { LinkCopySettings } from '../../src/components/LinkCopySettings';
+import { KakaoLinkSettings } from '../../src/components/KakaoLinkSettings';
 import { useApp } from '../../src/data/AppProvider';
 import { useAuth } from '../../src/auth/AuthProvider';
 import { colors } from '../../src/theme';
@@ -40,6 +41,7 @@ export default function MyScreen() {
         <Switch accessibilityLabel="외부 링크 열기 전 확인" value={data.settings.confirmExternalLinks} onValueChange={toggle} disabled={busy} trackColor={{ false: colors.line, true: colors.text }} />
       </View>
     </View>
+    <KakaoLinkSettings key={auth.session?.userId} />
     <LinkCopySettings />
     <Button secondary title="로그아웃" disabled={busy} onPress={async () => {
       if (busy) return;

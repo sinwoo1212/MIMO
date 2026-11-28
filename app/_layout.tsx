@@ -34,6 +34,7 @@ function Routes() {
       <Stack.Screen name="friends" />
       <Stack.Screen name="invite" options={{ presentation: 'transparentModal', animation: 'fade', contentStyle: { backgroundColor: 'transparent' } }} />
       <Stack.Screen name="notifications" />
+      <Stack.Screen name="kakao-link/[attempt]" />
       <Stack.Screen name="chat/[id]" />
     </Stack.Protected>
   </Stack>;
