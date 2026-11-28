@@ -1,7 +1,8 @@
 import { router, usePathname, useRootNavigationState } from 'expo-router';
 import { useEffect } from 'react';
 import { AppState, Linking } from 'react-native';
-import { isSharingPath, parseSharedLink } from './sharedLink';
+import { copiedLink } from './copiedLink';
+import { isCopiedLinkPath, isSharingPath, parseSharedLink } from './sharedLink';
 
 let requestId = 0;
 
@@ -13,6 +14,20 @@ export function IncomingLink({ signedIn }: { signedIn: boolean }) {
   useEffect(() => {
     if (!canOpen) return;
     let active = true;
+    async function readCopiedLink() {
+      try {
+        const text = await copiedLink?.takeCopiedText();
+        if (!active || text == null) return;
+        const url = parseSharedLink([{ shareType: 'text', value: text }]);
+        const shareRequest = String(++requestId);
+        router.push({
+          pathname: '/save',
+          params: url ? { shareRequest, sharedUrl: url } : { shareRequest, shareError: 'no-copied-link' },
+        });
+      } catch {
+        // The manual paste action is still available.
+      }
+    }
     async function readShare() {
       try {
         const sharing = await import('expo-sharing');
@@ -32,15 +47,22 @@ export function IncomingLink({ signedIn }: { signedIn: boolean }) {
     }
     const links = Linking.addEventListener('url', ({ url }) => {
       if (isSharingPath(url)) void readShare();
+      if (isCopiedLinkPath(url)) void readCopiedLink();
     });
     const appState = AppState.addEventListener('change', state => {
-      if (state === 'active') void readShare();
+      if (state === 'active') {
+        void readShare();
+        void readCopiedLink();
+      }
     });
+    const focus = AppState.addEventListener('focus', () => { void readCopiedLink(); });
     void readShare();
+    void readCopiedLink();
     return () => {
       active = false;
       links.remove();
       appState.remove();
+      focus.remove();
     };
   }, [canOpen]);
 

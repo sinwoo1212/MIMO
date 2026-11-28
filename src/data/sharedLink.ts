@@ -18,6 +18,10 @@ export function isSharingPath(path: string): boolean {
   return /^mimo:\/\/expo-sharing\/?$/i.test(path);
 }
 
+export function isCopiedLinkPath(path: string): boolean {
+  return /^mimo:\/\/copied-link\/?$/i.test(path);
+}
+
 export function parseSharedLink(payloads: Payload[]): string | undefined {
   for (const type of ['url', 'text']) {
     for (const payload of payloads) {

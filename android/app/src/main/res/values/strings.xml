@@ -1,4 +1,8 @@
 <resources>
+  <string name="naver_copy_service">MIMO 링크 복사 알림</string>
+  <string name="naver_copy_description">브라우저나 앱에서 링크 복사 완료 문구가 감지되면 MIMO 알림을 띄워요. 알림을 눌러 MIMO를 열면 복사한 링크를 미리 볼 수 있어요.</string>
+  <string name="naver_copy_notification_title">복사한 링크를 보내볼까요?</string>
+  <string name="naver_copy_notification_body">MIMO에서 링크를 확인하고 보낼 친구를 선택하세요.</string>
   <string name="app_name">mimo.</string>
   <string name="share_into_scheme" translatable="false">mimo</string>
   <string name="expo_splash_screen_resize_mode" translatable="false">contain</string>

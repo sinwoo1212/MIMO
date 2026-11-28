@@ -36,11 +36,13 @@ export default function SaveScreen() {
   if (typeof sharedUrl === 'string' && sharedUrl.length <= 8192) {
     try { initialUrl = normalizeUrl(sharedUrl); } catch { /* Treat invalid deep-link parameters as empty. */ }
   }
+  const initialError = shareError === 'no-link' ? '공유된 내용에서 웹 링크를 찾을 수 없어요.'
+    : shareError === 'no-copied-link' ? '복사한 웹 링크가 없어요. 링크를 다시 복사해 주세요.' : '';
   return <SaveDraft key={typeof shareRequest === 'string' ? shareRequest : 'manual'}
-    initialUrl={initialUrl} missingLink={shareError === 'no-link'} />;
+    initialUrl={initialUrl} initialError={initialError} />;
 }
 
-function SaveDraft({ initialUrl, missingLink }: { initialUrl?: string; missingLink: boolean }) {
+function SaveDraft({ initialUrl, initialError }: { initialUrl?: string; initialError: string }) {
   const insets = useSafeAreaInsets();
   const { data, friends, saveLink } = useApp();
   const { chats, refresh } = useChats();
@@ -53,7 +55,7 @@ function SaveDraft({ initialUrl, missingLink }: { initialUrl?: string; missingLi
   const [selectedId, setSelectedId] = useState<string>();
   const [operation, setOperation] = useState<Operation | undefined>(initialUrl ? 'preview' : undefined);
   const [status, setStatus] = useState('');
-  const [error, setError] = useState(missingLink ? '공유된 내용에서 웹 링크를 찾을 수 없어요.' : '');
+  const [error, setError] = useState(initialError);
   const locked = useRef(!!initialUrl);
   const pendingSend = useRef(new Map<string, string>());
   const busy = operation !== undefined;

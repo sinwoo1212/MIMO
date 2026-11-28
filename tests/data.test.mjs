@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createLink, emptyData, normalizeUrl, parseData, searchLinks } from '../src/data/model.ts';
 import { createRepository } from '../src/data/repository.ts';
 import { loadLinkPreview } from '../src/data/linkPreview.ts';
-import { isSharingPath, parseSharedLink } from '../src/data/sharedLink.ts';
+import { isCopiedLinkPath, isSharingPath, parseSharedLink } from '../src/data/sharedLink.ts';
 
 const now = '2026-11-23T00:00:00.000Z';
 test('new user has no seeded content or profile', () => {
@@ -35,6 +35,12 @@ test('incoming shares ignore filesystem payloads, invalid URLs and unrelated dee
   assert.equal(isSharingPath('mimo://expo-sharing'), true);
   assert.equal(isSharingPath('mimo://auth/callback'), false);
   assert.equal(isSharingPath('https://expo-sharing'), false);
+});
+
+test('copy alerts use a dedicated signal with no URL parameters', () => {
+  assert.equal(isCopiedLinkPath('mimo://copied-link'), true);
+  assert.equal(isSharingPath('mimo://copied-link'), false);
+  assert.equal(isCopiedLinkPath('mimo://copied-link?url=https://naver.me/example'), false);
 });
 test('save normalizes URL, trims title, and rejects duplicate', () => {
   const item = createLink('https://example.com', '  나의 취향  ', [], 'a', now);
