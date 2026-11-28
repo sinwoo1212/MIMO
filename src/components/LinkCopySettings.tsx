@@ -60,7 +60,7 @@ export function LinkCopySettings() {
 
   return <View style={styles.card}>
     <AppText weight="bold">링크 복사 알림 · {enabled ? '켜짐' : '꺼짐'}</AppText>
-    <AppText>접근성을 허용하면 링크 복사 완료 문구를 감지해요. 화면 위 공유를 켜면 MIMO로 돌아오지 않고 친구·태그·메모를 선택해 보낼 수 있어요.</AppText>
+    <AppText>접근성을 허용하면 토스트와 팝업의 링크 복사 완료 문구를 확인해요. 팝업 확인을 위해 화면의 접근성 텍스트를 읽으며 화면 내용은 저장하거나 전송하지 않아요. 화면 위 공유를 켜면 MIMO로 돌아오지 않고 친구·태그·메모를 선택해 보낼 수 있어요.</AppText>
     <Button title="접근성 설정 열기" secondary disabled={busy} onPress={() => { void openSetup(); }} />
     {overlayShare ? <>
       <AppText weight="bold">화면 위 공유 · {overlay.enabled && overlay.granted ? '켜짐' : '꺼짐'}</AppText>
