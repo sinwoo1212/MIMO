@@ -14,6 +14,11 @@ const platforms: Record<string, string> = {
   'm.map.naver.com': '네이버지도',
   'place.map.naver.com': '네이버지도',
   'm.place.naver.com': '네이버지도',
+  'pcmap.place.naver.com': '네이버지도',
+  'blog.naver.com': '네이버 블로그',
+  'm.blog.naver.com': '네이버 블로그',
+  'news.naver.com': '네이버 뉴스',
+  'n.news.naver.com': '네이버 뉴스',
   'map.kakao.com': '카카오맵',
   'place.map.kakao.com': '카카오맵',
   'kko.to': '카카오',
@@ -37,6 +42,19 @@ export function linkSource(url: URL) {
 export function isPreviewPage(url: string) {
   const parsed = publicPreviewUrl(url);
   return !!parsed && Object.hasOwn(platforms, parsed.hostname);
+}
+
+export function isNaverPreviewPage(url: string) {
+  const host = publicPreviewUrl(url)?.hostname;
+  return host !== undefined && isPreviewPage(url) && (host === 'naver.me' || host.endsWith('.naver.com'));
+}
+
+export function isNaverFallbackTitle(url: string, title: string) {
+  if (!isNaverPreviewPage(url)) return false;
+  const page = new URL(url);
+  const name = title.trim().toLowerCase();
+  return [page.hostname, linkSource(page).toLowerCase()].includes(name) ||
+    /^(?:네이버\s*(?:지도|맵|플레이스|블로그|뉴스)?|naver(?:\s+maps?)?)$/i.test(name);
 }
 
 export function previewThumbnail(value: unknown, base?: string) {
@@ -68,8 +86,14 @@ export function readLinkMetadata(html: string, pageUrl: string): LinkMetadata {
     },
   }).end(html);
 
+  const naver = isNaverPreviewPage(pageUrl);
   const title = [meta.get('og:title'), meta.get('twitter:title'), pageTitle]
-    .map(value => value?.replace(/\s+/g, ' ').trim().slice(0, 120)).find(Boolean);
+    .map(value => {
+      const name = value?.replace(/[\s\u001c-\u001f]+/g, ' ').trim();
+      return naver ? name?.replace(/\s*[:|–—-]\s*네이버(?:\s*(?:지도|플레이스))?$/, '').trim() : name;
+    })
+    .find(name => name && !isNaverFallbackTitle(pageUrl, name))?.slice(0, 120);
+  if (naver && !title) return {};
   const thumbnailUrl = [meta.get('og:image:secure_url'), meta.get('og:image'), meta.get('twitter:image')]
     .map(value => previewThumbnail(value, pageUrl)).find(Boolean);
   return { title, thumbnailUrl };

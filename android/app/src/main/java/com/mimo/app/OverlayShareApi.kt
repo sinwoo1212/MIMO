@@ -45,10 +45,12 @@ internal class OverlayShareApi(private val auth: JSONObject) {
     }
     throw IllegalStateException("친구의 채팅방을 찾을 수 없어요. 친구 목록을 다시 불러와 주세요.")
   }
-  fun send(room: String, draft: OverlayLinkDraft, id: String): JSONObject {
-    val link = JSONObject().put("url", draft.address).put("title", draft.title()).put("note", draft.note.trim()).put("tags", JSONArray().put(draft.tag))
+  fun send(room: String, draft: OverlayLinkDraft, id: String, title: String, thumbnailUrl: String?): JSONObject {
+    val link = JSONObject().put("url", draft.address).put("title", title).put("note", draft.note.trim()).put("tags", JSONArray().put(draft.tag))
+    if (thumbnailUrl != null) link.put("thumbnailUrl", thumbnailUrl)
     rpc("send_mimo_link", JSONObject().put("chat_id", room).put("message_body", draft.body()).put("dedupe_id", id).put("link_data", link))
-    return JSONObject().put("id", id).put("url", draft.address).put("title", draft.title()).put("note", draft.note.trim()).put("tag", draft.tag).put("friendId", draft.friendId)
+    return JSONObject().put("id", id).put("url", draft.address).put("title", title).put("note", draft.note.trim())
+      .put("tag", draft.tag).put("friendId", draft.friendId).put("thumbnailUrl", thumbnailUrl)
   }
 
   companion object {

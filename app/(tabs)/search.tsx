@@ -7,12 +7,12 @@ import { useAuth } from '../../src/auth/AuthProvider';
 import { chatService, useChats } from '../../src/chat/ChatProvider';
 import { readMessageHistory } from '../../src/chat/sync';
 import type { Message } from '../../src/chat/types';
-import { openExternalLink } from '../../src/components/openExternalLink';
 import { AppText, Button, EmptyState, Icon, Loading, Screen, Touch } from '../../src/components/ui';
 import { useApp } from '../../src/data/AppProvider';
-import { searchMemories, sharedMemories, type Memory } from '../../src/data/memorySearch';
+import { memoryFromShare, searchMemories, sharedMemories, type Memory } from '../../src/data/memorySearch';
 import { Avatar } from '../../src/friends/components';
 import { useFriends } from '../../src/friends/FriendProvider';
+import { useMemoryFlow } from '../../src/memory/MemoryFlowProvider';
 import { colors, fonts } from '../../src/theme';
 
 const linkIcon = require('../../assets/figma/save-link.svg');
@@ -27,18 +27,34 @@ export default function SearchScreen() {
 
 function AccountSearch({ userId }: { userId: string }) {
   const { data, ready, loadError, retry } = useApp();
+  const { select } = useMemoryFlow();
   const social = useFriends();
   const chats = useChats();
   const [query, setQuery] = useState('');
   const [friendId, setFriendId] = useState<string>();
   const [showFriends, setShowFriends] = useState(false);
   const [history, setHistory] = useState<History>();
+  const [received, setReceived] = useState<Memory[]>();
+  const [receivedFailed, setReceivedFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const friend = social.friends.find(profile => profile.id === friendId);
   const chat = chats.chats.find(room => room.peer.id === friend?.id);
   const roomId = chat?.id;
   const lastMessageAt = chat?.lastMessageAt;
   const activeHistory = history?.roomId === roomId ? history : undefined;
+
+  useFocusEffect(useCallback(() => {
+    if (!userId || friendId) return;
+    const request = new AbortController();
+    void chatService.receivedMemories(request.signal)
+      .then(rows => {
+        if (request.signal.aborted) return;
+        setReceived(rows.flatMap(row => memoryFromShare(row, userId) ?? []));
+        setReceivedFailed(false);
+      })
+      .catch(() => { if (!request.signal.aborted) setReceivedFailed(true); });
+    return () => request.abort();
+  }, [userId, friendId, chats.chats, attempt]));
 
   useFocusEffect(useCallback(() => {
     if (!roomId) { setHistory(undefined); return; }
@@ -53,11 +69,18 @@ function AccountSearch({ userId }: { userId: string }) {
   const messages = activeHistory?.messages;
   const memories = useMemo(() => friend
     ? sharedMemories(messages ?? [], data.links, userId, friend.id)
-    : data.links, [friend, messages, data.links, userId]);
+    : [...data.links, ...(received ?? [])].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
+  [friend, messages, data.links, received, userId]);
   const results = useMemo(() => searchMemories(memories, query), [memories, query]);
-  const loading = friend ? !chats.ready || (!!roomId && !activeHistory) : !ready && !loadError;
-  const failed = friend ? activeHistory?.failed || (!roomId && !!chats.error) : !!loadError;
+  const loading = friend ? !chats.ready || (!!roomId && !activeHistory) : (!ready && !loadError) || (!!userId && !received && !receivedFailed);
+  const failed = friend ? activeHistory?.failed || (!roomId && !!chats.error) : !!loadError || receivedFailed;
   const insets = useSafeAreaInsets();
+
+  function retrySearch() {
+    if (friend && !roomId) { void chats.refresh(); return; }
+    if (!friend && loadError) retry();
+    setAttempt(value => value + 1);
+  }
 
   function selectFriend(id?: string) {
     setFriendId(id);
@@ -87,21 +110,18 @@ function AccountSearch({ userId }: { userId: string }) {
           {!!query && <Touch accessibilityLabel="검색어 지우기" onPress={() => setQuery('')}><AppText style={s.clear}>×</AppText></Touch>}
         </View>
         <View style={s.banner} accessibilityLiveRegion="polite">
-          <AppText weight="semibold">{friend ? friend.name + '님과 공유한 기억' : '저장한 기억'}</AppText>
-          <AppText style={s.bannerCaption}>{friend ? 'MIMO 채팅에서 주고받은 링크를 찾아요.' : '상단 메뉴에서 친구를 선택할 수 있어요.'}</AppText>
+          <AppText weight="semibold">{friend ? friend.name + '님과 공유한 기억' : '저장하고 받은 기억'}</AppText>
+          <AppText style={s.bannerCaption}>{friend ? 'MIMO 채팅에서 주고받은 링크를 찾아요.' : '저장한 링크와 친구에게 받은 기억을 찾아요.'}</AppText>
         </View>
         <View style={s.heading}>
           <AppText weight="bold" style={s.headingTitle}>찾은 기억</AppText>
           {!loading && !failed && <AppText style={s.caption}>결과 {results.length}개</AppText>}
         </View>
+        {failed && results.length > 0 && <Button title="기억 다시 불러오기" secondary onPress={retrySearch} />}
       </>}
       ListEmptyComponent={loading ? <Loading /> : failed
         ? <EmptyState title="기억을 불러오지 못했어요.">
-          <Button title="다시 시도" secondary onPress={() => {
-            if (roomId) setAttempt(value => value + 1);
-            else if (friend) void chats.refresh();
-            else retry();
-          }} />
+          <Button title="다시 시도" secondary onPress={retrySearch} />
         </EmptyState>
         : query.trim() || friend
           ? <EmptyState title={query.trim() ? '검색 결과가 없어요.' : '아직 주고받은 링크가 없어요.'}
@@ -109,8 +129,16 @@ function AccountSearch({ userId }: { userId: string }) {
           : <EmptyState title="아직 저장한 링크가 없어요." description="링크를 저장하면 여기서 검색할 수 있어요.">
             <Button title="첫 링크 저장하기" secondary onPress={() => router.push('/save')} />
           </EmptyState>}
-      renderItem={({ item }) => <MemoryCard memory={item} friendName={friend?.name}
-        onPress={() => openExternalLink(item.url, data.settings.confirmExternalLinks)} />}
+      renderItem={({ item }) => <MemoryCard memory={item} friendName={friend?.name ?? chats.chats.find(chat => chat.id === item.roomId)?.peer.name}
+        onPress={() => {
+          Keyboard.dismiss();
+          if (item.sharedMemoryId) {
+            router.push({ pathname: '/memory', params: { sharedMemoryId: item.sharedMemoryId } });
+          } else {
+            select({ memory: item, peer: friend, roomId });
+            router.push('/memory');
+          }
+        }} />}
     />
     <Modal transparent visible={showFriends} animationType="fade" onRequestClose={() => setShowFriends(false)}>
       <View style={s.modal}>
@@ -125,7 +153,7 @@ function AccountSearch({ userId }: { userId: string }) {
             keyExtractor={profile => profile.id}
             ListHeaderComponent={
               <Touch style={s.friendRow} accessibilityState={{ selected: !friend }} onPress={() => selectFriend()}>
-                <Icon name="save" /><AppText weight="semibold" style={s.friendName}>저장한 링크</AppText>
+                <Icon name="save" /><AppText weight="semibold" style={s.friendName}>전체 기억</AppText>
                 {!friend && <AppText style={s.caption}>선택됨</AppText>}
               </Touch>
             }
@@ -150,8 +178,8 @@ function AccountSearch({ userId }: { userId: string }) {
 
 function MemoryCard({ memory, friendName, onPress }: { memory: Memory; friendName?: string; onPress(): void }) {
   const [failedImage, setFailedImage] = useState<string>();
-  const activity = memory.direction === 'sent' ? friendName + '에게 보냄'
-    : memory.direction === 'received' ? friendName + '에게 받음' : '저장함';
+  const activity = memory.direction === 'sent' ? (friendName ? friendName + '에게 보냄' : '공유함')
+    : memory.direction === 'received' ? (friendName ? friendName + '에게 받음' : '받은 기억') : '저장함';
   return <Touch onPress={onPress} style={s.card}>
     <AppText numberOfLines={1} style={s.cardCaption}>{memory.source}</AppText>
     <AppText weight="bold" numberOfLines={2} style={s.cardTitle}>{memory.title}</AppText>

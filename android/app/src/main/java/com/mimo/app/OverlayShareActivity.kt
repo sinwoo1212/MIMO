@@ -11,12 +11,17 @@ class OverlayShareActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     if (intent.action != Intent.ACTION_SEND || intent.type != "text/plain") { finish(); return }
-    val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.take(32768)?.toString()
-    if (OverlayShareWindow.show(this, text)) { finish(); return }
+    val clip = intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+    val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+    val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+    val title = intent.getCharSequenceExtra(Intent.EXTRA_TITLE)?.toString()
+    val share = OverlayLinks.sharedLink(text, subject, title)
+      ?: OverlayLinks.sharedLink(clip?.text?.toString() ?: clip?.uri?.toString(), subject, title)
+    if (OverlayShareWindow.show(this, share)) { finish(); return }
     // User-initiated shares can still finish above the caller without the
     // special overlay permission. Only automatic copy detection needs it.
     window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-    sheet = OverlayShareWindow.inActivity(this, text) { finish() }
+    sheet = OverlayShareWindow.inActivity(this, share) { finish() }
     setContentView(sheet!!.view)
   }
   @Deprecated("Activity back compatibility")

@@ -10,5 +10,11 @@ export type Chat = {
 export type Message = {
   seq: number; room_id: string; sender_id: string; client_id: string; body: string; created_at: string;
   link_share?: MessageLink | null;
+  shared_memory_id?: string | null;
+  schedule_id?: string | null;
 };
+export type SharedMemoryRow = {
+  id: string; room_id: string; sender_id: string; first_message_seq: number; link_data: MessageLink; created_at: string;
+};
+export type RecentSharedMemory = Omit<SharedMemoryRow, 'first_message_seq'> & { peer_name: string | null };
 export type PendingMessage = { clientId: string; body: string; createdAt: string; status: 'sending' | 'failed' };

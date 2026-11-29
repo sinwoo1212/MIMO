@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readMessageHistory } from '../src/chat/sync.ts';
-import { searchMemories, sharedMemories } from '../src/data/memorySearch.ts';
+import { memoryFromShare, searchMemories, sharedMemories } from '../src/data/memorySearch.ts';
 
 const roomId = 'direct';
 const userId = 'me';
@@ -44,4 +44,18 @@ test('links in older chat history and multiple URLs in a message remain searchab
   assert.deepEqual(cursors, [undefined, 2]);
   const matches = searchMemories(sharedMemories(history, [], userId, friendId), '여행');
   assert.deepEqual(matches.map(memory => memory.url), [cafeUrl, videoUrl]);
+});
+
+test('received memories and repeated chat shares resolve to the original searchable record', () => {
+  const id = 'shared-memory-id';
+  const payload = { url: cafeUrl, title: '성수 카페', note: '같이 가자!', tags: ['가고 싶어'] };
+  const row = { id, room_id: roomId, sender_id: friendId, first_message_seq: 1, created_at: createdAt, link_data: payload };
+  const memory = memoryFromShare(row, userId);
+  const share = (seq, link_share) => ({ ...message(seq, friendId, cafeUrl), shared_memory_id: id, link_share });
+  const result = sharedMemories([share(2, { ...payload, title: '다시 보낸 카드' }), share(1, payload)], [], userId, friendId);
+  assert.deepEqual(result, [memory]);
+  assert.equal(memory.direction, 'received');
+  assert.equal(memory.sharedMemoryId, id);
+  assert.deepEqual(searchMemories([memory], '성수 가고 같이'), [memory]);
+  assert.equal(memoryFromShare(row, friendId).direction, 'sent');
 });

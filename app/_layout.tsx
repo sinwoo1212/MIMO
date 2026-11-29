@@ -15,6 +15,7 @@ import { AnimatedSplash } from '../src/onboarding/AnimatedSplash';
 import { startupPhase } from '../src/onboarding/startup';
 import { IncomingLink } from '../src/data/IncomingLink';
 import { OverlayConnection } from '../src/data/OverlayConnection';
+import { MemoryFlowProvider } from '../src/memory/MemoryFlowProvider';
 
 // The OS launch screen is static black. Hide it only after the matching React
 // surface is laid out, then draw the animated logo on the UI thread.
@@ -26,7 +27,7 @@ export const unstable_settings = { anchor: '(tabs)' };
 
 function Routes() {
   const auth = useAuth();
-  return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
+  return <MemoryFlowProvider key={auth.session?.userId ?? 'signed-out'}><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
     <Stack.Screen name="index" />
     <Stack.Protected guard={!auth.session}>
       <Stack.Screen name="(auth)" />
@@ -40,8 +41,12 @@ function Routes() {
       <Stack.Screen name="notifications" />
       <Stack.Screen name="kakao-link/[attempt]" />
       <Stack.Screen name="chat/[id]" />
+      <Stack.Screen name="memory" />
+      <Stack.Screen name="schedule/date" />
+      <Stack.Screen name="schedule/hours" />
+      <Stack.Screen name="schedule/[id]" />
     </Stack.Protected>
-  </Stack>;
+  </Stack></MemoryFlowProvider>;
 }
 function Startup({ prepared, resourceError, onRetry }: { prepared: boolean; resourceError: boolean; onRetry(): void }) {
   const app = useApp();

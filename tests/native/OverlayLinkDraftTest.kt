@@ -1,5 +1,7 @@
 package com.mimo.app
 
+import java.net.URI
+
 private fun rejects(work: () -> Unit) { check(runCatching(work).isFailure) }
 fun main() {
   check(OverlayLinks.normalize(" https://example.com ") == "https://example.com/")
@@ -7,6 +9,39 @@ fun main() {
   for (bad in listOf("", "example.com", "file:///tmp/a", "javascript:alert(1)", "https://localhost", "https://a:b@example.com")) rejects { OverlayLinks.normalize(bad) }
   check(OverlayLinks.firstUrl("함께 갈 곳 (https://naver.me/one).") == "https://naver.me/one")
   check(OverlayLinks.firstUrl("https://user:pass@example.com https://example.org") == "https://example.org/")
+  val naverShort = "https://naver.me/one"
+  check(OverlayLinks.sharedLink("[네이버 지도]\n오후의 온도\n서울시 종로구\n$naverShort") ==
+    OverlaySharedLink(naverShort, "오후의 온도"))
+  check(OverlayLinks.sharedLink("[네이버 지도] 오후의 온도 $naverShort")?.title == "오후의 온도")
+  check(OverlayLinks.sharedLink(naverShort, subject = "오후의 온도")?.title == "오후의 온도")
+  check(OverlayLinks.sharedLink(naverShort, subject = "네이버 지도", title = "오후의 온도")?.title == "오후의 온도")
+  check(OverlayLinks.sharedLink(naverShort)?.title == null)
+  check(OverlayLinks.sharedLink("Memo https://example.org", subject = "Subject")?.title == null)
+  check(OverlayLinks.naverPreviewUri("https://m.place.naver.com/restaurant/123/home") != null)
+  for (url in listOf("http://naver.me/one", "https://naver.me:8443/one", "https://naver.me.example.org/one", "https://user@naver.me/one")) {
+    check(OverlayLinks.naverPreviewUri(url) == null)
+  }
+  val head = """<head><title>네이버 지도</title><meta name="twitter:title" content="다른 제목">
+    <!-- <meta property="og:title" content="주석"> -->
+    <META content='오후의 온도 &amp; 커피' property="og:title"></head>
+    <meta property="og:title" content="본문">"""
+  check(OverlayLinkPreview.parsePreview(head, URI(naverShort)) { it.replace("&amp;", "&") } ==
+    OverlayNaverPreview("오후의 온도 & 커피", null))
+  val mapPage = URI("https://map.naver.com/p/entry/place/2070631791?placePath=%2Fbooking")
+  val detailPage = URI("https://m.place.naver.com/restaurant/2070631791/home")
+  check(OverlayLinkPreview.placePage(mapPage) == URI("https://m.place.naver.com/place/2070631791/home"))
+  check(OverlayLinkPreview.placePage(detailPage) == null)
+  check(OverlayLinkPreview.nextPage("""<meta property="og:url" content="$mapPage">""", URI(naverShort)) { it } == mapPage)
+  check(OverlayLinkPreview.nextPage("""<meta http-equiv="refresh" content="0; url=https://example.com">""", URI(naverShort)) { it } == null)
+  val photo = "https://search.pstatic.net/common/?type=f640_380&src=https%3A%2F%2Fldb-phinf.pstatic.net%2Fphoto.jpg"
+  val photoValue = photo.replace("&", "&amp;")
+  val placeHead = "<meta property='og:title' content='유진옥 : 네이버\u001c'>" +
+    """<meta property="og:image" content="$photoValue">"""
+  check(OverlayLinkPreview.parsePreview(placeHead, detailPage) { it.replace("&amp;", "&") } ==
+    OverlayNaverPreview("유진옥", photo))
+  check(OverlayLinkPreview.parsePreview(placeHead.replace("유진옥 : 네이버", "네이버"), detailPage) { it } == null)
+  check(OverlayLinkPreview.parsePreview(placeHead.replace("search.pstatic.net", "pstatic.net.example.com"), detailPage) { it }
+    ?.thumbnailUrl == null)
   check(OverlayLinks.firstUrl("복사한 링크 없음") == null)
   val draft = OverlayLinkDraft("friend", "https://example.com", "가고 싶어", " 같이 가자! ")
   check(draft.body() == "같이 가자!\nhttps://example.com/")

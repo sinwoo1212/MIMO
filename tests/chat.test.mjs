@@ -33,6 +33,26 @@ test('missing migrations, denied access, and offline reads are errors rather tha
     await assert.rejects(service.list()); await assert.rejects(service.messages('other-room'));
   }
 });
+test('shared memories use the authenticated inbox cursor and fetch details by the shared ID', async () => {
+  const request = new AbortController();
+  const inbox = [{ id: 'shared-memory', first_message_seq: 3 }, { id: 'other-memory', first_message_seq: 7 }];
+  const calls = [];
+  const service = createChatService({ rpc(name, args) {
+    calls.push([name, args]);
+    return { abortSignal(signal) {
+      assert.equal(signal, request.signal);
+      const data = name === 'get_mimo_received_memories' ? inbox.filter(row => row.first_message_seq > args.after_seq).slice(0, 1)
+        : inbox.filter(row => row.id === args.memory_id);
+      return Promise.resolve({ data, error: null });
+    } };
+  } });
+
+  assert.deepEqual(await service.receivedMemories(request.signal), inbox);
+  assert.deepEqual(await service.sharedMemory(inbox[0].id, request.signal), inbox[0]);
+  assert.equal(await service.sharedMemory('inaccessible', request.signal), null);
+  assert.deepEqual(calls.slice(0, 3), [0, 3, 7].map(after_seq => ['get_mimo_received_memories', { after_seq }]));
+  assert.deepEqual(calls[3], ['get_mimo_shared_memory', { memory_id: inbox[0].id }]);
+});
 test('Realtime subscription reconnect refreshes and cleanup removes the channel', () => {
   let callback, removed, refreshes=0; const filters=[];
   const channel={on(event,filter,changed){filters.push(filter);return this;},subscribe(fn){callback=fn;return this;}};

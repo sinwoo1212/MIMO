@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createLink, emptyData, normalizeUrl, parseData, searchLinks } from '../src/data/model.ts';
+import { createLink, emptyData, normalizeUrl, parseData, refreshSavedNaverPreview, searchLinks } from '../src/data/model.ts';
+import { readLinkMetadata } from '../src/data/linkMetadata.ts';
 import { createRepository } from '../src/data/repository.ts';
 import { loadLinkPreview } from '../src/data/linkPreview.ts';
 import { isCopiedLinkPath, isSharingPath, parseSharedLink } from '../src/data/sharedLink.ts';
@@ -99,6 +100,25 @@ test('preview follows supported redirects and falls back on unsupported redirect
   assert.equal(requests, 1);
   assert.equal(unavailable, undefined);
   assert.equal(createLink('https://naver.me/demo', '', [], 'a', now, unavailable).source, '네이버');
+});
+test('a saved Naver fallback is refreshed with the place title and image without changing its identity', () => {
+  const url = 'https://naver.me/xfb72rbG';
+  const old = {
+    ...createLink(url, '', [], 'saved', now, { thumbnailUrl: 'https://search.pstatic.net/map-icon.png' }, '메모'),
+    tags: ['가고 싶어'],
+  };
+  const thumbnailUrl = 'https://search.pstatic.net/venue.jpg';
+  const metadata = readLinkMetadata(
+    '<head><meta property="og:title" content="유진옥 : 네이버&#28;"><meta property="og:image" content="' + thumbnailUrl + '"></head>',
+    'https://m.place.naver.com/restaurant/2070631791/home',
+  );
+  assert.deepEqual(metadata, { title: '유진옥', thumbnailUrl });
+  assert.deepEqual(refreshSavedNaverPreview(old, '', metadata), { ...old, title: '유진옥', thumbnailUrl });
+  assert.deepEqual(refreshSavedNaverPreview({ ...old, title: 'naver.me' }, '유진옥', { thumbnailUrl }), { ...old, title: '유진옥', thumbnailUrl });
+  const named = { ...old, title: '직접 붙인 이름' };
+  assert.equal(refreshSavedNaverPreview(named, '', metadata), named);
+  assert.equal(refreshSavedNaverPreview(old, '네이버지도'), old);
+  assert.deepEqual(readLinkMetadata('<head><title>네이버</title><meta property="og:image" content="' + thumbnailUrl + '"></head>', url), {});
 });
 test('YouTube short links fetch public video metadata without forwarding unrelated URL parameters', async () => {
   const metadata = await loadLinkPreview('https://youtu.be/aqz-KE-bpKQ?si=tracking', async requested => {

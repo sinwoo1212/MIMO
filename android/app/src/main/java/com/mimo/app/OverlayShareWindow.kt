@@ -37,7 +37,7 @@ internal object OverlayShareWindow {
     context.getSharedPreferences("mimo-overlay-options", Context.MODE_PRIVATE).edit().putBoolean("enabled", value).apply()
     if (!value) close()
   }
-  fun show(context: Context, text: String?, copied: Boolean = false): Boolean {
+  fun show(context: Context, share: OverlaySharedLink?, copied: Boolean = false): Boolean {
     if (!enabled(context) || !Settings.canDrawOverlays(context) || context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return false
     if (current != null) return true // Never overwrite an in-progress selection.
     val app = context.applicationContext
@@ -53,7 +53,7 @@ internal object OverlayShareWindow {
       if (!Settings.canDrawOverlays(app)) Handler(Looper.getMainLooper()).post { close() }
     }
     var watching = false
-    val sheet = try { Sheet(themed, text, copied) {
+    val sheet = try { Sheet(themed, share, copied) {
       current = null
       if (watching) {
         try { app.unregisterReceiver(screen) } catch (_: IllegalArgumentException) { }
@@ -79,18 +79,19 @@ internal object OverlayShareWindow {
   fun close() { current?.destroy() }
 
   /** The share chooser can use the same native sheet without overlay permission. */
-  fun inActivity(context: Context, text: String?, onClose: () -> Unit): Sheet = Sheet(context, text, false, onClose)
+  fun inActivity(context: Context, share: OverlaySharedLink?, onClose: () -> Unit): Sheet = Sheet(context, share, false, onClose)
 
-  internal class Sheet(private val context: Context, text: String?, private val copied: Boolean, private val closed: () -> Unit) {
+  internal class Sheet(private val context: Context, share: OverlaySharedLink?, private val copied: Boolean, private val closed: () -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val images = Executors.newFixedThreadPool(2)
-    private val identities = mutableMapOf<List<String>, String>()
+    private data class SendAttempt(val id: String, val title: String, val thumbnailUrl: String?)
+    private val sendAttempts = mutableMapOf<List<String>, SendAttempt>()
     private var destroyed = false
     private var busy = false
     private var pageReady = false
     private var clipboardTaken = false
-    private var url = text?.let(OverlayLinks::firstUrl)
+    private var sharedLink = share
     private var ownerId: String? = null
     private var friendIds = emptySet<String>()
     var remove: (() -> Unit)? = null
@@ -154,7 +155,7 @@ internal object OverlayShareWindow {
       when (type) {
         "ready" -> {
           pageReady = true
-          emit("init", JSONObject().put("url", url ?: ""))
+          emit("init", JSONObject().put("url", sharedLink?.url ?: ""))
           if (copied && view.hasWindowFocus() && !clipboardTaken) paste()
           loadFriends()
         }
@@ -177,12 +178,19 @@ internal object OverlayShareWindow {
         "send" -> {
           val draft = OverlayLinkDraft(data.getString("friendId"), data.getString("url"), data.getString("tag"), data.optString("note"))
           check(draft.friendId in friendIds) { "친구 목록을 다시 불러와 주세요." }
+          val sharedTitle = sharedLink?.takeIf { it.url == draft.address }?.title
           busy = true
           worker.execute {
             try {
               val api = currentApi()
-              val id = identities.getOrPut(listOf(api.userId) + draft.identityKey()) { UUID.randomUUID().toString() }
-              val receipt = api.send(api.room(draft.friendId), draft, id)
+              val room = api.room(draft.friendId)
+              // An uncertain send must retry with the same title and message ID.
+              val attempt = sendAttempts.getOrPut(listOf(api.userId) + draft.identityKey()) {
+                val preview = OverlayLinkPreview.naver(draft.address)
+                val title = preview?.title ?: sharedTitle ?: draft.title()
+                SendAttempt(UUID.randomUUID().toString(), title, preview?.thumbnailUrl)
+              }
+              val receipt = api.send(room, draft, attempt.id, attempt.title, attempt.thumbnailUrl)
               OverlaySessionStore.record(context, api.userId, receipt)
               emit("sent")
               main.postDelayed({ busy = false; destroy() }, 1000)
@@ -215,8 +223,8 @@ internal object OverlayShareWindow {
       val text = try {
         context.getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.take(32768)?.toString()
       } catch (_: SecurityException) { null }
-      url = text?.let(OverlayLinks::firstUrl)
-      emit("link", JSONObject().put("url", url ?: "").put("missing", url == null))
+      sharedLink = OverlayLinks.sharedLink(text)
+      emit("link", JSONObject().put("url", sharedLink?.url ?: "").put("missing", sharedLink == null))
     }
     fun destroy() {
       if (destroyed) return
