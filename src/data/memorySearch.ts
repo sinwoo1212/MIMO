@@ -1,16 +1,51 @@
-import type { Message } from '../chat/types.ts';
-import { isNaverFallbackTitle, linkSource } from './linkMetadata.ts';
-import type { SavedLink } from './model.ts';
+import type { Message, MessageLink, SharedMemoryRow } from '../chat/types.ts';
+import { isNaverFallbackTitle, linkSource, previewThumbnail } from './linkMetadata.ts';
+import { normalizeUrl, type SavedLink } from './model.ts';
 import { webLinks } from './sharedLink.ts';
 
-export type Memory = SavedLink & { direction?: 'sent' | 'received' };
+export type Memory = SavedLink & { direction?: 'sent' | 'received'; sharedMemoryId?: string; roomId?: string };
+
+export function sharedLinkPreview(link: MessageLink) {
+  try {
+    const url = normalizeUrl(link.url);
+    return { ...link, url, source: linkSource(new URL(url)), thumbnailUrl: previewThumbnail(link.thumbnailUrl) };
+  } catch {
+    return undefined;
+  }
+}
+
+export function memoryFromShare(row: Omit<SharedMemoryRow, 'first_message_seq'>, userId: string): Memory | undefined {
+  const preview = sharedLinkPreview(row.link_data);
+  if (!preview) return undefined;
+  return {
+    ...preview, id: row.id, sharedMemoryId: row.id, roomId: row.room_id, createdAt: row.created_at,
+    direction: row.sender_id === userId ? 'sent' : 'received',
+  };
+}
 
 export function sharedMemories(
   messages: readonly Message[], savedLinks: readonly SavedLink[], userId: string, friendId: string,
 ): Memory[] {
   const savedByUrl = new Map(savedLinks.map(link => [link.url, link]));
+  const firstShares = new Map<string, Message>();
+  for (const message of messages) {
+    const id = message.shared_memory_id;
+    if (!id || !message.link_share || message.schedule_id) continue;
+    if (message.sender_id !== userId && message.sender_id !== friendId) continue;
+    const previous = firstShares.get(id);
+    if (!previous || message.seq < previous.seq) firstShares.set(id, message);
+  }
   return messages.flatMap(message => {
+    if (message.schedule_id) return [];
     if (message.sender_id !== userId && message.sender_id !== friendId) return [];
+    if (message.shared_memory_id && message.link_share) {
+      const id = message.shared_memory_id;
+      if (firstShares.get(id) !== message) return [];
+      const memory = memoryFromShare({
+        id, room_id: message.room_id, sender_id: message.sender_id, link_data: message.link_share, created_at: message.created_at,
+      }, userId);
+      return memory ? [memory] : [];
+    }
     const links = [...webLinks(message.body)];
     if (links.length === 0) return [];
 

@@ -10,33 +10,54 @@ import { useChats } from '../../src/chat/ChatProvider';
 import { useRoom } from '../../src/chat/useRoom';
 import { messageDay, messageTime } from '../../src/chat/model';
 import type { Message } from '../../src/chat/types';
+import { SharedMemoryCard } from '../../src/chat/SharedMemoryCard';
+import { sharedLinkPreview } from '../../src/data/memorySearch';
+import { useMemoryFlow } from '../../src/memory/MemoryFlowProvider';
 import { colors, fonts } from '../../src/theme';
 
 function Room({ id, userId }: { id: string; userId: string }) {
   const { chats } = useChats();
   const chat = chats.find(row => row.id === id);
   const room = useRoom(id, userId);
+  const { select } = useMemoryFlow();
   const [draft, setDraft] = useState('');
   const [atBottom, setAtBottom] = useState(true);
   const list = useRef<FlatList<Message>>(null);
   const validDraft = draft.trim().length > 0 && draft.trim().length <= 4000;
   const submit = () => { if (!validDraft) return; const body = draft; setDraft(''); void room.send(body); };
   const renderMessage = (item: Message, index: number) => {
+    const scheduleId = item.schedule_id;
     const mine = item.sender_id === userId;
+    const memory = !scheduleId && item.link_share ? sharedLinkPreview(item.link_share) : undefined;
+    const body = memory ? memory.note : item.body;
     const previous = room.messages[index + 1];
     const dayStart = !previous || new Date(previous.created_at).toDateString() !== new Date(item.created_at).toDateString();
     return <View style={{ gap: 14 }}>
       {dayStart ? <AppText style={s.day}>{messageDay(item.created_at)}</AppText> : null}
-      <View style={[s.messageRow, mine && { justifyContent: 'flex-end' }]}>
+      {!!body && <View style={[s.messageRow, mine && { justifyContent: 'flex-end' }]}>
         {!mine && chat ? <Avatar profile={chat.peer} size={32} /> : null}
         <View style={{ maxWidth: '82%', gap: 5, alignItems: mine ? 'flex-end' : 'flex-start' }}>
           {!mine && chat ? <AppText style={s.name}>{chat.peer.name}</AppText> : null}
           <View style={[s.bubbleLine, mine && { flexDirection: 'row-reverse' }]}>
-            <View style={[s.bubble, mine ? s.sent : s.received]}><AppText style={{ color: mine ? colors.surface : colors.text }}>{item.body}</AppText></View>
+            {scheduleId ? <Touch accessibilityLabel={item.body + ', 일정 열기'}
+              onPress={() => router.push({ pathname: '/schedule/[id]', params: { id: scheduleId } })}
+              style={[s.bubble, mine ? s.sent : s.received]}>
+              <AppText style={{ color: mine ? colors.surface : colors.text }}>{item.body}</AppText>
+              <AppText weight="semibold" style={{ color: mine ? colors.surface : colors.text }}>일정 열기 ›</AppText>
+            </Touch> : <View style={[s.bubble, mine ? s.sent : s.received]}><AppText style={{ color: mine ? colors.surface : colors.text }}>{body}</AppText></View>}
             <View><AppText style={s.time}>{mine && chat && item.seq <= chat.peerReadSeq ? '읽음' : ''}</AppText><AppText style={s.time}>{messageTime(item.created_at)}</AppText></View>
           </View>
         </View>
-      </View>
+      </View>}
+      {memory && <SharedMemoryCard memory={memory} mine={mine} peerName={chat?.peer.name} onPress={() => {
+        if (item.shared_memory_id) {
+          router.push({ pathname: '/memory', params: { sharedMemoryId: item.shared_memory_id } });
+        } else {
+          select({ memory: { ...memory, id: item.seq + ':0', createdAt: item.created_at, direction: mine ? 'sent' : 'received' },
+            peer: chat?.peer, roomId: id });
+          router.push('/memory');
+        }
+      }} />}
     </View>;
   };
   return <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={s.screen}>

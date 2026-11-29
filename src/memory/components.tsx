@@ -1,0 +1,83 @@
+import { Image } from 'expo-image';
+import { router } from 'expo-router';
+import { useState, type PropsWithChildren, type ReactNode } from 'react';
+import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { AppText, Touch } from '../components/ui';
+import { colors } from '../theme';
+import type { ScheduleMemory } from './scheduleService';
+
+const backIcon = require('../../assets/onboarding/back.svg');
+const placeholder = require('../../assets/figma/save-link.svg');
+const calendar = require('../../assets/figma/calendar.svg');
+export const scheduleColors = { background: colors.background, disabled: '#E8E9ED', caption: '#606773', dim: '#A9AFBA', line: '#E1E3E8' };
+
+export function MemoryScreen({ title, action, onBack, children }: PropsWithChildren<{ title: string; action?: ReactNode; onBack?(): void }>) {
+  return <SafeAreaView style={s.screen} edges={['top', 'left', 'right', 'bottom']}>
+    <View style={[s.header, !!action && s.headerWithAction]}>
+      <Touch accessibilityLabel="뒤로 가기" onPress={onBack ?? (() => router.canGoBack() ? router.back() : router.replace('/(tabs)/search'))}>
+        <Image source={backIcon} style={s.chevron} contentFit="contain" accessible={false} />
+      </Touch>
+      <AppText accessibilityRole="header" weight="bold" style={s.heading}>{title}</AppText>
+      {action}
+    </View>
+    {children}
+  </SafeAreaView>;
+}
+
+export function ActionButton({ title, onPress, disabled = false, secondary = false, calendarIcon = false, style }:
+  { title: string; onPress(): void; disabled?: boolean; secondary?: boolean; calendarIcon?: boolean; style?: StyleProp<ViewStyle> }) {
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+    style={({ pressed }) => [s.button, secondary && s.secondary, disabled && s.disabled, pressed && s.pressed, style]}>
+    {calendarIcon && <Image source={calendar} style={s.calendar} accessible={false} />}
+    <AppText weight="semibold" style={{ fontSize: 16, lineHeight: 22, color: disabled ? scheduleColors.caption : secondary ? colors.text : colors.surface }}>
+      {title}
+    </AppText>
+  </Pressable>;
+}
+
+export function Chevron({ next = false }: { next?: boolean }) {
+  return <Image source={backIcon} accessible={false} style={[s.chevron, next && s.next]} contentFit="contain" />;
+}
+
+export function MemoryPhoto({ url, style }: { url?: string; style?: StyleProp<ViewStyle> }) {
+  const [failed, setFailed] = useState<string>();
+  return <View style={[s.photo, style]}>
+    {url && url !== failed
+      ? <Image source={url} style={StyleSheet.absoluteFill} contentFit="cover" accessible={false} onError={() => setFailed(url)} />
+      : <Image source={placeholder} style={s.placeholder} contentFit="contain" accessible={false} />}
+  </View>;
+}
+
+export function MemorySummary({ memory, peer, compact = false }: { memory: ScheduleMemory; peer?: string; compact?: boolean }) {
+  return <View style={[s.summary, compact && s.compact]}>
+    <MemoryPhoto url={memory.thumbnailUrl} style={[s.miniPhoto, compact && s.compactPhoto]} />
+    <View style={s.summaryText}>
+      <AppText style={s.caption} numberOfLines={1}>{peer ? peer + '님과 함께 · ' : ''}{memory.source}</AppText>
+      <AppText weight="semibold" numberOfLines={2} style={s.summaryTitle}>{memory.title}</AppText>
+    </View>
+  </View>;
+}
+
+const s = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: scheduleColors.background },
+  header: { height: 56, paddingLeft: 12, paddingRight: 16, gap: 8, flexDirection: 'row', alignItems: 'center' },
+  headerWithAction: { gap: 0 },
+  heading: { flex: 1, fontSize: 22, lineHeight: 31 },
+  chevron: { width: 20, height: 20 },
+  next: { transform: [{ rotate: '180deg' }] },
+  button: { minHeight: 54, paddingHorizontal: 18, paddingVertical: 12, borderRadius: 18, backgroundColor: colors.text, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8 },
+  secondary: { backgroundColor: colors.surface },
+  disabled: { backgroundColor: scheduleColors.disabled },
+  pressed: { opacity: 0.72 },
+  calendar: { width: 20, height: 20 },
+  photo: { overflow: 'hidden', backgroundColor: scheduleColors.disabled, alignItems: 'center', justifyContent: 'center' },
+  placeholder: { width: 24, height: 24, opacity: 0.65 },
+  summary: { minHeight: 91, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 20, backgroundColor: colors.surface },
+  compact: { minHeight: 72, paddingVertical: 12 },
+  miniPhoto: { width: 52, height: 52, borderRadius: 12 },
+  compactPhoto: { width: 48, height: 48 },
+  summaryText: { flex: 1, gap: 4 },
+  caption: { fontSize: 12, lineHeight: 17, color: scheduleColors.caption },
+  summaryTitle: { fontSize: 16, lineHeight: 21 },
+});

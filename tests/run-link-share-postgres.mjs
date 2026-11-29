@@ -29,6 +29,16 @@ try {
   for (let i = 0; i < 2; i++) sql(readFileSync(join(root, 'supabase/migrations/202611280001_link_share.sql'), 'utf8'));
   sql("set mimo.test_skip_rls='on';\n" + readFileSync(join(root, 'supabase/tests/link_share.sql'), 'utf8'));
   console.log('PASS: link-share migration/rerun, atomic metadata+message, retry identity, mandatory tags, matching memo+URL, history metadata and RPC membership rejection.');
+  for (let i = 0; i < 2; i++) sql(readFileSync(join(root, 'supabase/migrations/202611290001_memory_schedule.sql'), 'utf8'));
+  sql(readFileSync(join(root, 'supabase/tests/memory_schedule.sql'), 'utf8'));
+  console.log('PASS: schedule sharing migration/rerun, chat attachment, retry, independent participant hours and RPC access controls.');
+  sql(readFileSync(join(root, 'supabase/tests/shared_memories_legacy.sql'), 'utf8'));
+  for (let i = 0; i < 2; i++) sql(readFileSync(join(root, 'supabase/migrations/202611290002_shared_memories.sql'), 'utf8'));
+  sql(readFileSync(join(root, 'supabase/tests/shared_memories.sql'), 'utf8'));
+  console.log('PASS: shared-memory backfill/rerun, stable reference on retry and re-share, recipient search before chat, rollback and outsider RPC rejection.');
+  for (let i = 0; i < 2; i++) sql(readFileSync(join(root, 'supabase/migrations/202611290003_home_recent_memories.sql'), 'utf8'));
+  sql(readFileSync(join(root, 'supabase/tests/home_recent_memories.sql'), 'utf8'));
+  console.log('PASS: recent home cards across rooms, sender and recipient views, newest repeat, persisted shares and private rooms.');
   console.log('LIMIT: stand-alone PostgreSQL bypasses RLS; RLS, concurrent transactions, remote Supabase and Realtime/device lifecycle are not exercised.');
 } finally {
   const target = resolve(cluster);

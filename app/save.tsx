@@ -18,6 +18,7 @@ import { overlayShare } from '../src/data/overlayShare';
 import { readText } from '../src/friends/clipboard';
 import { Avatar } from '../src/friends/components';
 import { useFriends } from '../src/friends/FriendProvider';
+import { useMemoryFlow } from '../src/memory/MemoryFlowProvider';
 import { colors, fonts } from '../src/theme';
 
 const linkIcon = require('../assets/figma/save-link.svg');
@@ -37,17 +38,23 @@ async function fetchPreview(url: string) {
 }
 
 export default function SaveScreen() {
-  const { shareRequest, sharedUrl, shareError } = useLocalSearchParams();
+  const { shareRequest, sharedUrl, shareError, memoryShare, intent } = useLocalSearchParams();
+  const { selection } = useMemoryFlow();
+  const memory = memoryShare === '1' ? selection?.memory : undefined;
   let initialUrl: string | undefined;
-  if (typeof sharedUrl === 'string' && sharedUrl.length <= 8192) {
-    try { initialUrl = normalizeUrl(sharedUrl); } catch { /* Show manual input for invalid links. */ }
+  const receivedUrl = memory?.url ?? sharedUrl;
+  if (typeof receivedUrl === 'string' && receivedUrl.length <= 8192) {
+    try { initialUrl = normalizeUrl(receivedUrl); } catch { /* Show manual input for invalid links. */ }
   }
   const initialError = shareError === 'no-link' ? '공유된 내용에서 웹 링크를 찾을 수 없어요.'
     : shareError === 'no-copied-link' ? '복사한 웹 링크가 없어요. 링크를 다시 복사해 주세요.' : '';
-  return <SaveDraft key={typeof shareRequest === 'string' ? shareRequest : 'manual'} initialUrl={initialUrl} initialError={initialError} />;
+  return <SaveDraft key={memory?.id ?? (typeof shareRequest === 'string' ? shareRequest : 'manual')}
+    initialUrl={initialUrl} initialError={initialError} initialTitle={memory?.title} initialThumbnail={memory?.thumbnailUrl}
+    shareIntent={intent === 'share'} />;
 }
 
-function SaveDraft({ initialUrl, initialError }: { initialUrl?: string; initialError: string }) {
+function SaveDraft({ initialUrl, initialError, initialTitle, initialThumbnail, shareIntent }:
+  { initialUrl?: string; initialError: string; initialTitle?: string; initialThumbnail?: string; shareIntent: boolean }) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const navigation = useNavigation();
@@ -56,10 +63,12 @@ function SaveDraft({ initialUrl, initialError }: { initialUrl?: string; initialE
   const chat = useChats();
   const [step, setStep] = useState<Step>(initialUrl ? 'friends' : 'link');
   const [url, setUrl] = useState(initialUrl ?? '');
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(initialTitle?.slice(0, 120) ?? '');
   const [note, setNote] = useState('');
   const [tag, setTag] = useState<ShareTag>();
-  const [preview, setPreview] = useState<Preview | undefined>(() => initialUrl ? { url: initialUrl, source: linkSource(new URL(initialUrl)) } : undefined);
+  const [preview, setPreview] = useState<Preview | undefined>(() => initialUrl
+    ? { url: initialUrl, source: linkSource(new URL(initialUrl)), metadata: initialThumbnail ? { thumbnailUrl: initialThumbnail } : undefined }
+    : undefined);
   const [selectedId, setSelectedId] = useState<string>();
   const [operation, setOperation] = useState<Operation>();
   const [status, setStatus] = useState('');
@@ -82,7 +91,7 @@ function SaveDraft({ initialUrl, initialError }: { initialUrl?: string; initialE
   const selectedFriend = app.friends.find(friend => friend.id === selectedId);
 
   useEffect(() => {
-    if (!initialUrl) return;
+    if (!initialUrl || initialThumbnail) return;
     let active = true;
     const result = fetchPreview(initialUrl);
     previewTask.current = { url: initialUrl, result };
@@ -90,7 +99,7 @@ function SaveDraft({ initialUrl, initialError }: { initialUrl?: string; initialE
       if (active) setPreview(current => current?.url === initialUrl ? { ...current, metadata } : current);
     });
     return () => { active = false; };
-  }, [initialUrl]);
+  }, [initialUrl, initialThumbnail]);
   useEffect(() => {
     const stop = navigation.addListener('beforeRemove', event => { if (locked.current) event.preventDefault(); });
     const back = BackHandler.addEventListener('hardwareBackPress', () => locked.current);
@@ -158,7 +167,7 @@ function SaveDraft({ initialUrl, initialError }: { initialUrl?: string; initialE
     <Pressable accessibilityLabel="공유 모달 닫기" accessibilityRole="button" style={s.backdrop} onPress={close} disabled={busy} />
     <View accessibilityViewIsModal style={[s.sheet, { maxHeight: height - insets.top - 12, paddingBottom: Math.max(30, insets.bottom + 12), paddingTop: step === 'compose' ? 24 : 20, gap: step === 'compose' ? 24 : 20 }]}>
       <View style={s.header}>
-        <AppText accessibilityRole="header" weight="bold" style={s.title}>{step === 'link' ? '링크 저장' : '친구에게 보내기'}</AppText>
+        <AppText accessibilityRole="header" weight="bold" style={s.title}>{step === 'link' && !shareIntent ? '링크 저장' : '친구에게 보내기'}</AppText>
         <Touch accessibilityLabel="닫기" disabled={busy} onPress={close} style={s.close}><AppText style={s.closeText}>✕</AppText></Touch>
       </View>
       <ScrollView style={s.scroll} contentContainerStyle={[s.content, { gap: step === 'compose' ? 24 : 20 }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">

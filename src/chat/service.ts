@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { Chat, Message, MessageLink } from './types.ts';
+import type { Chat, Message, MessageLink, RecentSharedMemory, SharedMemoryRow } from './types.ts';
 
 export function createChatService(client: SupabaseClient | null) {
   async function rpc<T>(name: string, args?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
@@ -22,6 +22,23 @@ export function createChatService(client: SupabaseClient | null) {
     read: (roomId: string, seq: number, signal?: AbortSignal) => rpc<void>('read_mimo_chat', { chat_id: roomId, through_seq: seq }, signal),
     sendLink: (roomId: string, body: string, clientId: string, link: MessageLink) =>
       rpc<Message>('send_mimo_link', { chat_id: roomId, message_body: body, dedupe_id: clientId, link_data: link }),
+    async receivedMemories(signal: AbortSignal): Promise<SharedMemoryRow[]> {
+      const memories: SharedMemoryRow[] = [];
+      let after = 0;
+      for (;;) {
+        const rows = await rpc<SharedMemoryRow[]>('get_mimo_received_memories', { after_seq: after }, signal);
+        const last = rows.at(-1);
+        if (!last) return memories;
+        if (last.first_message_seq <= after) throw new Error('받은 기억을 불러오지 못했어요.');
+        memories.push(...rows);
+        after = last.first_message_seq;
+      }
+    },
+    async sharedMemory(id: string, signal: AbortSignal): Promise<SharedMemoryRow | null> {
+      const [memory] = await rpc<SharedMemoryRow[]>('get_mimo_shared_memory', { memory_id: id }, signal);
+      return memory ?? null;
+    },
+    recentSharedMemories: (signal: AbortSignal) => rpc<RecentSharedMemory[]>('get_mimo_recent_shared_memories', undefined, signal),
     watch(userId: string, changed: () => void, roomId?: string): () => void {
       if (!client) return () => {};
       const channel = client.channel(`mimo-chat-${userId}-${roomId ?? 'list'}`);

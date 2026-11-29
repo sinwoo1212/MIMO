@@ -38,6 +38,11 @@ try {
   for (let i=0; i<2; i++) execFileSync(executable('psql'), [...args, '-q', '-f', join(root, 'supabase/migrations/202611280001_link_share.sql')], options);
   execFileSync(executable('psql'), [...args, '-q', '-f', join(root, 'supabase/tests/chat_flow.sql')], options);
   execFileSync(executable('psql'), [...args, '-q', '-f', join(root, 'supabase/tests/link_share.sql')], options);
+  for (const file of ['supabase/migrations/202611290001_memory_schedule.sql', 'supabase/tests/shared_memories_legacy.sql',
+    'supabase/migrations/202611290002_shared_memories.sql', 'supabase/tests/shared_memories.sql',
+    'supabase/migrations/202611290003_home_recent_memories.sql', 'supabase/tests/home_recent_memories.sql']) {
+    execFileSync(executable('psql'), [...args, '-q', '-f', join(root, file)], options);
+  }
   const room = run("select id from public.mimo_chat_rooms where user_high='00000000-0000-0000-0000-000000000002'");
   const prefix = "set role authenticated; set request.jwt.claim.sub='00000000-0000-0000-0000-000000000002'; ";
   const concurrent = promisify(execFile);
