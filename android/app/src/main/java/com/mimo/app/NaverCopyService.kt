@@ -45,7 +45,7 @@ class NaverCopyService : AccessibilityService() {
       if (popup != null) popupGate.markHandled(popup)
       return
     }
-    if (OverlayShareWindow.show(this, null, copied = true) || CopiedLinkNotification.show(this)) {
+    if (CopiedLinkNotification.show(this) || OverlayShareWindow.show(this, null, copied = true)) {
       lastNotification = now
       if (popup != null) popupGate.markHandled(popup)
     }

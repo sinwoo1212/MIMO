@@ -1,4 +1,4 @@
-import { isPreviewPage, previewThumbnail, readLinkMetadata, type LinkMetadata } from './linkMetadata.ts';
+import { isPreviewPage, naverPlacePage, previewThumbnail, readLinkPreviewPage, type LinkMetadata } from './linkMetadata.ts';
 
 const maxPreviewBytes = 256 * 1024;
 type FetchPage = (url: string, options: {
@@ -56,6 +56,8 @@ export async function loadLinkPreview(url: string, fetchPage: FetchPage): Promis
     headers: { Accept: accept },
   });
   let page = url;
+  let metadata: LinkMetadata | undefined;
+  const visited = new Set<string>();
   try {
     const embedUrl = youtubeEmbedUrl(url);
     if (embedUrl) {
@@ -67,16 +69,22 @@ export async function loadLinkPreview(url: string, fetchPage: FetchPage): Promis
         if (title || thumbnailUrl) return { title, thumbnailUrl };
       }
     }
-    for (let redirects = 0; redirects <= 3 && isPreviewPage(page); redirects++) {
+    for (let redirects = 0; redirects < 6 && isPreviewPage(page); redirects++) {
+      page = naverPlacePage(page) ?? page;
+      if (visited.has(page)) break;
+      visited.add(page);
       const response = await request(page, 'text/html');
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         const location = response.headers.get('location');
-        if (!location) return undefined;
+        if (!location) break;
         page = new URL(location, page).href;
         continue;
       }
-      if (!response.ok || !response.headers.get('content-type')?.toLowerCase().startsWith('text/html')) return undefined;
-      return readLinkMetadata(await readPreviewText(response.body, maxPreviewBytes, /<\/head\s*>/i), page);
+      if (!response.ok || !response.headers.get('content-type')?.toLowerCase().startsWith('text/html')) break;
+      const preview = readLinkPreviewPage(await readPreviewText(response.body, maxPreviewBytes, /<\/head\s*>/i), page);
+      metadata = { ...metadata, ...preview.metadata };
+      if (!preview.nextPage) break;
+      page = preview.nextPage;
     }
   } catch {
     // Preview access is optional. The caller still saves the URL and its source.
@@ -84,5 +92,5 @@ export async function loadLinkPreview(url: string, fetchPage: FetchPage): Promis
     clearTimeout(timeout);
     controller.abort();
   }
-  return undefined;
+  return metadata;
 }

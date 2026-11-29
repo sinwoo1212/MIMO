@@ -4,9 +4,10 @@ import android.text.Html
 import java.io.Reader
 import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URLDecoder
 import java.util.concurrent.TimeUnit
 
-internal data class OverlayNaverPreview(val title: String, val thumbnailUrl: String?)
+internal data class OverlayNaverPreview(val title: String?, val thumbnailUrl: String?)
 
 internal object OverlayLinkPreview {
   private const val maxHeadChars = 256 * 1024
@@ -15,8 +16,12 @@ internal object OverlayLinkPreview {
   private val meta = Regex("""<meta\b((?:[^"'<>]|"[^"]*"|'[^']*')*+)>""", RegexOption.IGNORE_CASE)
   private val attributes = Regex("""([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
   private val title = Regex("""<title\b[^>]*>([^<]*)</title\s*>""", RegexOption.IGNORE_CASE)
-  private val mapPlacePath = Regex("""/(?:p/)?(?:entry/)?place/([0-9]+)(?:/.*)?""")
+  private val mapPlacePath = Regex("""/(?:p/|v5/)?(?:entry/)?place/([0-9]{1,20})(?:/.*)?""")
   private val mapHosts = setOf("map.naver.com", "m.map.naver.com", "place.map.naver.com")
+  private val placeHosts = setOf("m.place.naver.com", "pcmap.place.naver.com")
+  private val sharePlaceId = Regex("""(?:^|&)id=([0-9]{1,20})(?:&|$)""")
+  private val proxySource = Regex("""(?:^|&)src=([^&]+)""")
+  private val placePhotoHost = Regex("""(?:[a-z0-9-]+-)?phinf\.pstatic\.net""")
   private val refreshTarget = Regex("""^\s*\d+(?:\.\d+)?\s*;\s*url\s*=\s*(.+)$""", RegexOption.IGNORE_CASE)
 
   private fun readHeadMetadata(head: String): Map<String, String> {
@@ -34,8 +39,12 @@ internal object OverlayLinkPreview {
   }
 
   fun placePage(uri: URI): URI? {
-    if (uri.host?.lowercase() !in mapHosts) return null
-    val id = mapPlacePath.matchEntire(uri.path ?: return null)?.groupValues?.get(1) ?: return null
+    val host = uri.host?.lowercase()
+    val id = when {
+      host in placeHosts && uri.path in setOf("/share", "/share/") -> sharePlaceId.find(uri.rawQuery.orEmpty())
+      host in mapHosts -> mapPlacePath.matchEntire(uri.path.orEmpty())
+      else -> null
+    }?.groupValues?.get(1) ?: return null
     return URI("https://m.place.naver.com/place/$id/home")
   }
 
@@ -45,8 +54,18 @@ internal object OverlayLinkPreview {
     if (value.length > 2048) return null
     val uri = absoluteUrl(page, value) ?: return null
     val host = uri.host?.lowercase() ?: return null
-    return uri.toString().takeIf { uri.scheme == "https" && uri.rawUserInfo == null && uri.port == -1 &&
-      (host == "pstatic.net" || host.endsWith(".pstatic.net")) }
+    if (uri.scheme != "https" || uri.rawUserInfo != null || uri.port != -1 ||
+      (host != "pstatic.net" && !host.endsWith(".pstatic.net"))) return null
+    val pageHost = page.host?.lowercase()
+    if (pageHost in placeHosts || pageHost in mapHosts || pageHost == "naver.me") {
+      val image = if (host == "search.pstatic.net") {
+        val source = proxySource.find(uri.rawQuery.orEmpty())?.groupValues?.get(1) ?: return null
+        runCatching { URI(URLDecoder.decode(source, "UTF-8")) }.getOrNull() ?: return null
+      } else uri
+      if (image.scheme != "https" || image.rawUserInfo != null || image.port != -1 ||
+        !placePhotoHost.matches(image.host.orEmpty().lowercase())) return null
+    }
+    return uri.toString()
   }
 
   internal fun parsePreview(head: String, page: URI, decode: (String) -> String): OverlayNaverPreview? {
@@ -55,10 +74,10 @@ internal object OverlayLinkPreview {
 
   private fun preview(metadata: Map<String, String>, page: URI, decode: (String) -> String): OverlayNaverPreview? {
     val name = listOf("og:title", "twitter:title", "document-title")
-      .firstNotNullOfOrNull { key -> metadata[key]?.let(decode)?.let(OverlayLinks::naverTitle) } ?: return null
+      .firstNotNullOfOrNull { key -> metadata[key]?.let(decode)?.let(OverlayLinks::naverTitle) }
     val image = listOf("og:image:secure_url", "og:image", "twitter:image")
       .firstNotNullOfOrNull { key -> metadata[key]?.let(decode)?.let { thumbnail(page, it) } }
-    return OverlayNaverPreview(name, image)
+    return if (name != null || image != null) OverlayNaverPreview(name, image) else null
   }
 
   internal fun nextPage(head: String, page: URI, decode: (String) -> String): URI? {

@@ -27,7 +27,19 @@ class MainActivity : ReactActivity() {
 
   override fun onNewIntent(intent: Intent) {
     CopiedLinkNotification.acceptTap(this, intent)
+    if (hasWindowFocus()) captureCopiedLink()
     super.onNewIntent(intent)
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    if (hasFocus) captureCopiedLink()
+    super.onWindowFocusChanged(hasFocus)
+  }
+
+  private fun captureCopiedLink() {
+    if (CopiedLinkNotification.capture(this)) {
+      reactHost?.currentReactContext?.emitDeviceEvent("mimoCopiedLinkReady")
+    }
   }
 
   /**

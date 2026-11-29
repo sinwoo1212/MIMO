@@ -1,12 +1,12 @@
 package com.mimo.app
 
 import android.accessibilityservice.AccessibilityServiceInfo
-import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import com.facebook.react.ReactPackage
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -44,19 +44,19 @@ internal class CopiedLinkModule(private val context: ReactApplicationContext) : 
   }
 
   @ReactMethod
-  fun takeCopiedText(promise: Promise) {
+  fun peekCopiedLink(promise: Promise) {
     UiThreadUtil.runOnUiThread {
-      if (context.currentActivity?.hasWindowFocus() != true || !CopiedLinkNotification.takeTap()) {
-        promise.resolve(null)
-        return@runOnUiThread
-      }
-      val text = try {
-        context.getSystemService(ClipboardManager::class.java)
-          .primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.take(32_768)?.toString()
-      } catch (_: SecurityException) {
-        null
-      }
-      promise.resolve(text.orEmpty())
+      val link = CopiedLinkNotification.peek(context)
+      promise.resolve(link?.let { item -> Arguments.createMap().apply {
+        putString("id", item.getString("id"))
+        if (item.has("url")) putString("url", item.getString("url"))
+        if (item.has("title")) putString("title", item.getString("title"))
+      } })
     }
+  }
+
+  @ReactMethod
+  fun acknowledgeCopiedLink(id: String, promise: Promise) {
+    UiThreadUtil.runOnUiThread { promise.resolve(CopiedLinkNotification.acknowledge(context, id)) }
   }
 }

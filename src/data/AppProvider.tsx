@@ -11,7 +11,7 @@ import type { ShareTag } from './linkTags';
 type Context = {
   data: AppData; ready: boolean; loadError: string; retry(): void;
   friends: Friend[]; conversations: Conversation[]; notices: Notice[];
-  saveLink(url: string, title: string, metadata?: LinkMetadata, note?: string): Promise<void>;
+  saveLink(url: string, title: string, metadata?: LinkMetadata, note?: string, tag?: ShareTag): Promise<void>;
   saveSharedLink(draft: ShareDraft & { tag: ShareTag }): Promise<void>;
   setName(name: string): Promise<void>;
   setConfirmExternalLinks(value: boolean): Promise<void>;
@@ -35,16 +35,18 @@ export function AppProvider({ children }: PropsWithChildren) {
   const value = useMemo<Context>(() => ({
     data, ready, loadError, retry,
     friends: social.friends, conversations: chat.chats.map(room => ({ id: room.id, title: room.peer.name })), notices: social.notices,
-    async saveLink(url, title, metadata, note) {
+    async saveLink(url, title, metadata, note, tag) {
       const now = new Date().toISOString();
       const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       setData(await repository.update(current => {
         const existing = current.links.find(link => link.url === url);
         const refreshed = existing && refreshSavedNaverPreview(existing, title, metadata);
         if (refreshed && refreshed !== existing) {
-          return { ...current, links: current.links.map(link => link === existing ? refreshed : link) };
+          const updated = tag ? mergeSharedLink(refreshed, tag, note ?? refreshed.note ?? '') : refreshed;
+          return { ...current, links: current.links.map(link => link === existing ? updated : link) };
         }
-        return { ...current, links: [createLink(url, title, current.links, id, now, metadata, note), ...current.links] };
+        const link = createLink(url, title, current.links, id, now, metadata, note);
+        return { ...current, links: [tag ? { ...link, tags: [tag] } : link, ...current.links] };
       }));
     },
     async saveSharedLink({ url, title, metadata, note, tag }) {

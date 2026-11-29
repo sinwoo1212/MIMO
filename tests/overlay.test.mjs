@@ -52,7 +52,18 @@ test('friend/tag/memo survive returning to friend selection, failure and retry; 
   assert.equal(s.el('close').disabled,true);s.back();assert.equal(s.messages.filter(item=>item.type==='close').length,0);
   s.receive('error',{message:'연결을 확인해 주세요.'});assert.equal(s.el('memo').value,'같이 가자!');
   s.el('send').onclick();const sends=s.messages.filter(item=>item.type==='send');assert.deepEqual(sends[0],sends[1]);
-  assert.deepEqual(sends[0],{type:'send',friendId:'minsu',url:'https://example.com/',tag:'가고 싶어',note:'같이 가자!'});
+  assert.deepEqual(sends[0],{type:'send',friendId:'minsu',url:'https://example.com/',tag:'가고 싶어',note:'같이 가자!',title:''});
+});
+test('copied Naver title is editable and survives a failed send',()=>{
+  const s=ready();
+  s.receive('link',{url:'https://naver.me/5l2JYJFU',title:'리네아 손뜨개 한옥공방'});
+  s.el('friends').children[0].onclick();s.el('send').onclick();s.tags[1].onclick();
+  assert.equal(s.el('titleSection').hidden,false);
+  assert.equal(s.el('linkTitle').value,'리네아 손뜨개 한옥공방');
+  s.el('linkTitle').value='주말 손뜨개 공방';s.el('send').onclick();
+  s.receive('error',{message:'연결을 확인해 주세요.'});s.el('send').onclick();
+  const titles=s.messages.filter(item=>item.type==='send').map(item=>item.title);
+  assert.deepEqual(titles,['주말 손뜨개 공방','주말 손뜨개 공방']);
 });
 test('manual recovery rejects invalid links and lets the user correct the URL',()=>{
   const s=sheet();s.receive('init',{url:''});s.receive('friends',{friends});s.el('friends').children[0].onclick();

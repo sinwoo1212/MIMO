@@ -25,6 +25,9 @@ const platforms: Record<string, string> = {
 };
 
 const imageDomains = ['ytimg.com', 'cdninstagram.com', 'fbcdn.net', 'pstatic.net', 'kakaocdn.net'];
+const naverMapHosts = ['map.naver.com', 'm.map.naver.com', 'place.map.naver.com'];
+const naverPlaceHosts = ['m.place.naver.com', 'pcmap.place.naver.com'];
+const naverPlacePhotoHost = /^(?:[a-z0-9-]+-)?phinf\.pstatic\.net$/;
 
 function publicPreviewUrl(value: string, base?: string) {
   try {
@@ -49,6 +52,15 @@ export function isNaverPreviewPage(url: string) {
   return host !== undefined && isPreviewPage(url) && (host === 'naver.me' || host.endsWith('.naver.com'));
 }
 
+export function naverPlacePage(url: string) {
+  const page = publicPreviewUrl(url);
+  if (!page) return undefined;
+  const id = naverPlaceHosts.includes(page.hostname) && /^\/share\/?$/.test(page.pathname)
+    ? page.searchParams.get('id')
+    : naverMapHosts.includes(page.hostname) && /^\/(?:p\/|v5\/)?(?:entry\/)?place\/([0-9]{1,20})(?:\/.*)?$/.exec(page.pathname)?.[1];
+  return id && /^[0-9]{1,20}$/.test(id) ? `https://m.place.naver.com/place/${id}/home` : undefined;
+}
+
 export function isNaverFallbackTitle(url: string, title: string) {
   if (!isNaverPreviewPage(url)) return false;
   const page = new URL(url);
@@ -61,10 +73,14 @@ export function previewThumbnail(value: unknown, base?: string) {
   if (typeof value !== 'string' || !value.trim() || value.length > 2048) return undefined;
   const url = publicPreviewUrl(value.trim(), base);
   if (!url || !imageDomains.some(domain => url.hostname === domain || url.hostname.endsWith(`.${domain}`))) return undefined;
+  if (url.hostname.endsWith('.pstatic.net') && !naverPlacePhotoHost.test(url.hostname)) {
+    const image = url.hostname === 'search.pstatic.net' ? url.searchParams.get('src') ?? url.pathname : url.pathname;
+    if (/\b(?:logo|map-icon|no[_-]?image|default[_-]?(?:image|thumb)|og[_-]?(?:map|default))\b/i.test(image)) return undefined;
+  }
   return url.href;
 }
 
-export function readLinkMetadata(html: string, pageUrl: string): LinkMetadata {
+export function readLinkPreviewPage(html: string, pageUrl: string): { metadata: LinkMetadata; nextPage?: string } {
   const meta = new Map<string, string>();
   let pageTitle = '';
   let inTitle = false;
@@ -75,7 +91,7 @@ export function readLinkMetadata(html: string, pageUrl: string): LinkMetadata {
       if (pastHead) return;
       if (tag === 'title') inTitle = true;
       if (tag === 'meta' && attrs.content) {
-        const name = (attrs.property || attrs.name)?.toLowerCase();
+        const name = (attrs.property || attrs.name || attrs['http-equiv'])?.toLowerCase();
         if (name && !meta.has(name)) meta.set(name, attrs.content);
       }
     },
@@ -87,14 +103,29 @@ export function readLinkMetadata(html: string, pageUrl: string): LinkMetadata {
   }).end(html);
 
   const naver = isNaverPreviewPage(pageUrl);
+  const host = new URL(pageUrl).hostname;
+  const place = naver && (naverPlaceHosts.includes(host) || naverMapHosts.includes(host) || host === 'naver.me');
+  const refresh = /^\s*\d+(?:\.\d+)?\s*;\s*url\s*=\s*(.+)$/i.exec(meta.get('refresh') ?? '')?.[1]?.trim().replace(/^['"]|['"]$/g, '');
+  const nextPage = naver ? [refresh, host === 'naver.me' ? meta.get('og:url') : undefined]
+    .map(value => value && publicPreviewUrl(value, pageUrl)?.href)
+    .find(value => value && value !== pageUrl && isNaverPreviewPage(value)) || undefined : undefined;
   const title = [meta.get('og:title'), meta.get('twitter:title'), pageTitle]
     .map(value => {
       const name = value?.replace(/[\s\u001c-\u001f]+/g, ' ').trim();
       return naver ? name?.replace(/\s*[:|–—-]\s*네이버(?:\s*(?:지도|플레이스))?$/, '').trim() : name;
     })
     .find(name => name && !isNaverFallbackTitle(pageUrl, name))?.slice(0, 120);
-  if (naver && !title) return {};
   const thumbnailUrl = [meta.get('og:image:secure_url'), meta.get('og:image'), meta.get('twitter:image')]
-    .map(value => previewThumbnail(value, pageUrl)).find(Boolean);
-  return { title, thumbnailUrl };
+    .map(value => previewThumbnail(value, pageUrl)).find(value => {
+      if (!value || !place) return !!value;
+      const image = new URL(value);
+      const source = image.hostname === 'search.pstatic.net' ? image.searchParams.get('src') : value;
+      return !!source && naverPlacePhotoHost.test(publicPreviewUrl(source)?.hostname ?? '');
+    });
+  const metadata = naver ? { ...(title ? { title } : {}), ...(thumbnailUrl ? { thumbnailUrl } : {}) } : { title, thumbnailUrl };
+  return { metadata, nextPage };
+}
+
+export function readLinkMetadata(html: string, pageUrl: string): LinkMetadata {
+  return readLinkPreviewPage(html, pageUrl).metadata;
 }
