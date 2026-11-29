@@ -27,50 +27,26 @@ export const unstable_settings = { anchor: "(tabs)" };
 
 function Routes() {
   const auth = useAuth();
-  return (
-    <MemoryFlowProvider key={auth.session?.userId ?? "signed-out"}>
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: colors.background },
-        }}
-      >
-        <Stack.Screen name="index" />
-        <Stack.Protected guard={!auth.session}>
-          <Stack.Screen name="(auth)" />
-        </Stack.Protected>
-        <Stack.Protected guard={!!auth.session}>
-          <Stack.Screen name="(tabs)" />
-          <Stack.Screen
-            name="save"
-            options={{
-              presentation: "transparentModal",
-              animation: "fade",
-              gestureEnabled: false,
-              contentStyle: { backgroundColor: "transparent" },
-            }}
-          />
-          <Stack.Screen name="saved" />
-          <Stack.Screen name="friends" />
-          <Stack.Screen
-            name="invite"
-            options={{
-              presentation: "transparentModal",
-              animation: "fade",
-              contentStyle: { backgroundColor: "transparent" },
-            }}
-          />
-          <Stack.Screen name="notifications" />
-          <Stack.Screen name="kakao-link/[attempt]" />
-          <Stack.Screen name="chat/[id]" />
-          <Stack.Screen name="memory" />
-          <Stack.Screen name="schedule/date" />
-          <Stack.Screen name="schedule/hours" />
-          <Stack.Screen name="schedule/[id]" />
-        </Stack.Protected>
-      </Stack>
-    </MemoryFlowProvider>
-  );
+  return <MemoryFlowProvider key={auth.session?.userId ?? 'signed-out'}><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
+    <Stack.Screen name="index" />
+    <Stack.Protected guard={!auth.session}>
+      <Stack.Screen name="(auth)" />
+    </Stack.Protected>
+    <Stack.Protected guard={!!auth.session}>
+      <Stack.Screen name="(tabs)" />
+      <Stack.Screen name="save" options={{ presentation: 'transparentModal', animation: 'fade', gestureEnabled: false, contentStyle: { backgroundColor: 'transparent' } }} />
+      <Stack.Screen name="saved" />
+      <Stack.Screen name="friends" />
+      <Stack.Screen name="invite" options={{ presentation: 'transparentModal', animation: 'fade', contentStyle: { backgroundColor: 'transparent' } }} />
+      <Stack.Screen name="notifications" />
+      <Stack.Screen name="kakao-link/[attempt]" />
+      <Stack.Screen name="chat/[id]" />
+      <Stack.Screen name="memory" />
+      <Stack.Screen name="schedule/date" />
+      <Stack.Screen name="schedule/hours" />
+      <Stack.Screen name="schedule/[id]" />
+    </Stack.Protected>
+  </Stack></MemoryFlowProvider>;
 }
 function Startup({
   prepared,
