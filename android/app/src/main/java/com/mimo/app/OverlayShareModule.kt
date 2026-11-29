@@ -24,7 +24,7 @@ internal class OverlayShareModule(private val context: ReactApplicationContext) 
       val preview = OverlayLinkPreview.naver(url)
       promise.resolve(preview?.let {
         Arguments.createMap().apply {
-          putString("title", it.title)
+          if (it.title != null) putString("title", it.title)
           if (it.thumbnailUrl != null) putString("thumbnailUrl", it.thumbnailUrl)
         }
       })

@@ -4,6 +4,7 @@ import { createLink, emptyData, normalizeUrl, parseData, refreshSavedNaverPrevie
 import { readLinkMetadata } from '../src/data/linkMetadata.ts';
 import { createRepository } from '../src/data/repository.ts';
 import { loadLinkPreview } from '../src/data/linkPreview.ts';
+import { createShareInbox } from '../src/data/pendingShare.ts';
 import { isCopiedLinkPath, isSharingPath, parseSharedLink } from '../src/data/sharedLink.ts';
 
 const now = '2026-11-23T00:00:00.000Z';
@@ -19,13 +20,34 @@ test('only valid public HTTP URLs are accepted', () => {
   }
 });
 test('incoming shares prefer a URL attachment and can extract a link from shared text', () => {
-  assert.equal(parseSharedLink([
+  assert.deepEqual(parseSharedLink([
     { shareType: 'text', value: '카페를 공유했어요. https://map.naver.com/p/entry/place/1' },
     { shareType: 'url', value: 'https://youtu.be/aqz-KE-bpKQ' },
-  ]), 'https://youtu.be/aqz-KE-bpKQ');
-  assert.equal(parseSharedLink([
+  ]), { url: 'https://youtu.be/aqz-KE-bpKQ' });
+  assert.deepEqual(parseSharedLink([
     { shareType: 'text', value: '네이버지도\n맛집 링크 (https://naver.me/example).' },
-  ]), 'https://naver.me/example');
+  ]), { url: 'https://naver.me/example', title: '맛집 링크' });
+});
+
+test('Naver copy keeps the place name and separates the road address from the short URL', async () => {
+  const url = 'https://naver.me/5l2JYJFU';
+  const title = '리네아 손뜨개 한옥공방';
+  for (const value of [`${title} 국채보상로 492-30\uFEFF ${url}`, `[네이버 지도]\n${title}\n대구 중구 국채보상로 492-30\n${url}`]) {
+    const link = parseSharedLink([{ shareType: 'text', value }, { shareType: 'url', value: url }]);
+    assert.deepEqual(link, { url, title });
+    assert.equal(createLink(link.url, '', [], 'a', now, { title: link.title }).title, title);
+    assert.equal(createLink(link.url, '직접 적은 제목', [], 'a', now, { title: link.title }).title, '직접 적은 제목');
+  }
+  assert.deepEqual(parseSharedLink([{ shareType: 'url', value: url }, { shareType: 'text', value: '다른 장소 https://naver.me/other' }]), { url });
+  assert.deepEqual(parseSharedLink([{ shareType: 'text', value: `카페 492-30 ${url}` }]), { url, title: '카페 492-30' });
+
+  let stored = JSON.stringify([{ id: 'existing', url }]);
+  const storage = { read: async () => stored, write: async value => { stored = value; } };
+  const inbox = createShareInbox(storage);
+  await inbox.add({ id: 'with-title', url, title });
+  assert.deepEqual(await inbox.peek(), { id: 'existing', url });
+  await inbox.acknowledge('existing');
+  assert.deepEqual(await createShareInbox(storage).peek(), { id: 'with-title', url, title });
 });
 
 test('incoming shares ignore filesystem payloads, invalid URLs and unrelated deep links', () => {
@@ -42,6 +64,17 @@ test('copy alerts use a dedicated signal with no URL parameters', () => {
   assert.equal(isCopiedLinkPath('mimo://copied-link'), true);
   assert.equal(isSharingPath('mimo://copied-link'), false);
   assert.equal(isCopiedLinkPath('mimo://copied-link?url=https://naver.me/example'), false);
+});
+test('repeated delivery of a copy notification keeps one draft and its save entry point', async () => {
+  const item = { id: 'notification-id', intent: 'save', url: 'https://naver.me/5l2JYJFU', title: '리네아 손뜨개 한옥공방' };
+  let stored = null;
+  const storage = { read: async () => stored, write: async value => { stored = value; } };
+  const inbox = createShareInbox(storage);
+  await Promise.all([inbox.add(item), inbox.add(item)]);
+  const restarted = createShareInbox(storage);
+  assert.deepEqual(await restarted.peek(), item);
+  await restarted.acknowledge(item.id);
+  assert.equal(await restarted.peek(), undefined);
 });
 test('save normalizes URL, trims title, and rejects duplicate', () => {
   const item = createLink('https://example.com', '  나의 취향  ', [], 'a', now);
@@ -107,7 +140,7 @@ test('a saved Naver fallback is refreshed with the place title and image without
     ...createLink(url, '', [], 'saved', now, { thumbnailUrl: 'https://search.pstatic.net/map-icon.png' }, '메모'),
     tags: ['가고 싶어'],
   };
-  const thumbnailUrl = 'https://search.pstatic.net/venue.jpg';
+  const thumbnailUrl = 'https://ldb-phinf.pstatic.net/venue.jpg';
   const metadata = readLinkMetadata(
     '<head><meta property="og:title" content="유진옥 : 네이버&#28;"><meta property="og:image" content="' + thumbnailUrl + '"></head>',
     'https://m.place.naver.com/restaurant/2070631791/home',
@@ -116,9 +149,29 @@ test('a saved Naver fallback is refreshed with the place title and image without
   assert.deepEqual(refreshSavedNaverPreview(old, '', metadata), { ...old, title: '유진옥', thumbnailUrl });
   assert.deepEqual(refreshSavedNaverPreview({ ...old, title: 'naver.me' }, '유진옥', { thumbnailUrl }), { ...old, title: '유진옥', thumbnailUrl });
   const named = { ...old, title: '직접 붙인 이름' };
-  assert.equal(refreshSavedNaverPreview(named, '', metadata), named);
+  assert.deepEqual(refreshSavedNaverPreview(named, '', metadata), { ...named, thumbnailUrl });
   assert.equal(refreshSavedNaverPreview(old, '네이버지도'), old);
-  assert.deepEqual(readLinkMetadata('<head><title>네이버</title><meta property="og:image" content="' + thumbnailUrl + '"></head>', url), {});
+  assert.deepEqual(readLinkMetadata('<head><title>네이버</title><meta property="og:image" content="' + thumbnailUrl + '"></head>', url), { thumbnailUrl });
+});
+test('Naver Place shares resolve from a summary to the place home and skip its branding image', async () => {
+  const shortUrl = 'https://naver.me/5l2JYJFU';
+  const shareUrl = 'https://m.place.naver.com/share?id=791723321&appMode=summary';
+  const placeUrl = 'https://m.place.naver.com/place/791723321/home';
+  const thumbnailUrl = 'https://ldb-phinf.pstatic.net/place.jpg?type=f640_380';
+  const pages = [];
+  const metadata = await loadLinkPreview(shortUrl, async url => {
+    pages.push(url);
+    if (url === shortUrl) return new Response(null, { status: 307, headers: { location: shareUrl } });
+    assert.equal(url, placeUrl);
+    return new Response(`<head><title>네이버 지도</title>
+      <meta property="og:image:secure_url" content="https://ssl.pstatic.net/static/naver_logo.png">
+      <meta property="og:image" content="${thumbnailUrl}"></head>`, { headers: { 'content-type': 'text/html' } });
+  });
+  assert.deepEqual(pages, [shortUrl, placeUrl]);
+  assert.deepEqual(metadata, { thumbnailUrl });
+  const saved = createLink(shortUrl, '직접 적은 이름', [], 'place', now, metadata);
+  assert.deepEqual(parseData(JSON.stringify({ ...emptyData(), links: [saved] })).links, [saved]);
+  assert.deepEqual(readLinkMetadata('<head><title>장소</title><meta property="og:image" content="https://ssl.pstatic.net/static/logo.png"></head>', placeUrl), { title: '장소' });
 });
 test('YouTube short links fetch public video metadata without forwarding unrelated URL parameters', async () => {
   const metadata = await loadLinkPreview('https://youtu.be/aqz-KE-bpKQ?si=tracking', async requested => {

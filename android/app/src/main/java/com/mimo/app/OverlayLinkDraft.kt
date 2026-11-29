@@ -6,15 +6,16 @@ internal data class OverlaySharedLink(val url: String, val title: String?)
 
 /** Shared by the native sheet and JVM tests; no clipboard or Android dependency. */
 internal object OverlayLinks {
-  private val webLink = Regex("https?://[^\\s<>\"“”‘’]+", RegexOption.IGNORE_CASE)
+  private val webLink = Regex("https?://[^\\s\\uFEFF\\p{Z}<>\"“”‘’]+", RegexOption.IGNORE_CASE)
   private val naverHosts = setOf(
     "naver.me", "map.naver.com", "m.map.naver.com", "place.map.naver.com", "m.place.naver.com", "pcmap.place.naver.com",
     "blog.naver.com", "m.blog.naver.com", "news.naver.com", "n.news.naver.com"
   )
   private val naverLabel = Regex("""\[?네이버(?:\s*(?:지도|맵|플레이스|블로그|뉴스))?\]?|naver(?:\s+maps?)?""", RegexOption.IGNORE_CASE)
-  private val naverSharePrefix = Regex("""^\[네이버\s*(?:지도|맵|플레이스|블로그|뉴스)]\s*""")
+  private val naverSharePrefix = Regex("""^\[네이버\s*(?:지도|맵|플레이스|블로그|뉴스)?]\s*""")
   private val naverSuffix = Regex("""\s*[:|–—-]\s*네이버(?:\s*(?:지도|플레이스))?$""")
-  private val whitespace = Regex("""[\s\u001c-\u001f]+""")
+  private val whitespace = Regex("""[\s\u001c-\u001f\uFEFF\p{Z}]+""")
+  private val addressSuffix = Regex("""(?:^|\s)(?:[가-힣]+(?:특별자치시|특별자치도|특별시|광역시|도|시|군|구|읍|면|동|리)\s+)*[가-힣0-9·.]+(?:대로|로|길)\s+\d+(?:-\d+)?(?:\s.*)?$""")
   val tags = listOf("사고 싶어", "가고 싶어", "재미있어")
 
   fun normalize(value: String): String {
@@ -26,10 +27,10 @@ internal object OverlayLinks {
     return "${uri.scheme.lowercase()}://${host.lowercase()}${if (uri.port == -1) "" else ":${uri.port}"}$path${uri.rawQuery?.let { "?$it" } ?: ""}${uri.rawFragment?.let { "#$it" } ?: ""}"
   }
 
-  fun firstUrl(text: String): String? {
+  private fun firstLink(text: String): Pair<String, Int>? {
     for (match in webLink.findAll(text.take(32768))) {
       val address = if (text.trim() == match.value) match.value else match.value.trimEnd(')', ',', '.', ']', '}', ';', '!', '?', '。', '，', '！', '？', '）')
-      try { return normalize(address) } catch (_: IllegalArgumentException) { }
+      try { return normalize(address) to match.range.first } catch (_: IllegalArgumentException) { }
     }
     return null
   }
@@ -47,23 +48,26 @@ internal object OverlayLinks {
 
   fun sharedLink(text: String?, subject: String? = null, title: String? = null): OverlaySharedLink? {
     val body = text?.take(32768) ?: return null
-    val url = firstUrl(body) ?: return null
+    val (url, start) = firstLink(body) ?: return null
     if (naverPreviewUri(url) == null) return OverlaySharedLink(url, null)
-    val prefix = body.take(webLink.find(body)?.range?.first ?: 0)
-    val bodyTitle = prefix.lineSequence().mapNotNull(::naverTitle).firstOrNull()
+    val bodyTitle = body.take(start).lineSequence()
+      .map { it.replace(whitespace, " ").trim().trimEnd('(', '（').trimEnd().replace(addressSuffix, "") }
+      .firstNotNullOfOrNull(::naverTitle)
     return OverlaySharedLink(url, naverTitle(subject) ?: bodyTitle ?: naverTitle(title))
   }
 }
 
-internal data class OverlayLinkDraft(val friendId: String, val url: String, val tag: String, val note: String) {
+internal data class OverlayLinkDraft(val friendId: String, val url: String, val tag: String, val note: String, val customTitle: String = "") {
   val address = OverlayLinks.normalize(url)
   init {
     require(friendId.isNotBlank()) { "받을 친구를 선택해 주세요." }
     require(tag in OverlayLinks.tags) { "태그를 하나 선택해 주세요." }
     require(note.length <= 100) { "메모는 100자 이내로 적어 주세요." }
+    require(customTitle.length <= 120) { "링크 제목은 120자 이내로 적어 주세요." }
     require(body().length <= 4000) { "링크와 메모를 4000자 이내로 줄여 주세요." }
   }
   fun body() = listOf(note.trim(), address).filter { it.isNotEmpty() }.joinToString("\n")
-  fun title() = URI(address).host.take(120)
-  fun identityKey() = listOf(friendId, address, tag, note.trim())
+  fun title(sharedTitle: String? = null, previewTitle: String? = null) =
+    customTitle.trim().takeIf { it.isNotEmpty() } ?: sharedTitle ?: previewTitle ?: URI(address).host.take(120)
+  fun identityKey() = listOf(friendId, address, tag, note.trim(), customTitle.trim())
 }

@@ -3,7 +3,8 @@ import { NativeModules, Platform } from 'react-native';
 type CopiedLinkModule = {
   isEnabled(): Promise<boolean>;
   openSettings(): Promise<void>;
-  takeCopiedText(): Promise<string | null>;
+  peekCopiedLink?(): Promise<{ id: string; url?: string; title?: string } | null>;
+  acknowledgeCopiedLink?(id: string): Promise<boolean>;
 };
 
 export const copiedLink = Platform.OS === 'android'

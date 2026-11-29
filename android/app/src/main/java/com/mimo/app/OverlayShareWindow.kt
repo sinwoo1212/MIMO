@@ -155,7 +155,7 @@ internal object OverlayShareWindow {
       when (type) {
         "ready" -> {
           pageReady = true
-          emit("init", JSONObject().put("url", sharedLink?.url ?: ""))
+          emit("init", JSONObject().put("url", sharedLink?.url ?: "").put("title", sharedLink?.title ?: ""))
           if (copied && view.hasWindowFocus() && !clipboardTaken) paste()
           loadFriends()
         }
@@ -176,7 +176,8 @@ internal object OverlayShareWindow {
           catch (_: android.content.ActivityNotFoundException) { throw IllegalStateException("카카오톡을 설치한 후 다시 시도해 주세요.") }
         }
         "send" -> {
-          val draft = OverlayLinkDraft(data.getString("friendId"), data.getString("url"), data.getString("tag"), data.optString("note"))
+          val draft = OverlayLinkDraft(data.getString("friendId"), data.getString("url"), data.getString("tag"),
+            data.optString("note"), data.optString("title"))
           check(draft.friendId in friendIds) { "친구 목록을 다시 불러와 주세요." }
           val sharedTitle = sharedLink?.takeIf { it.url == draft.address }?.title
           busy = true
@@ -187,7 +188,7 @@ internal object OverlayShareWindow {
               // An uncertain send must retry with the same title and message ID.
               val attempt = sendAttempts.getOrPut(listOf(api.userId) + draft.identityKey()) {
                 val preview = OverlayLinkPreview.naver(draft.address)
-                val title = preview?.title ?: sharedTitle ?: draft.title()
+                val title = draft.title(sharedTitle, preview?.title)
                 SendAttempt(UUID.randomUUID().toString(), title, preview?.thumbnailUrl)
               }
               val receipt = api.send(room, draft, attempt.id, attempt.title, attempt.thumbnailUrl)
@@ -224,7 +225,8 @@ internal object OverlayShareWindow {
         context.getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.take(32768)?.toString()
       } catch (_: SecurityException) { null }
       sharedLink = OverlayLinks.sharedLink(text)
-      emit("link", JSONObject().put("url", sharedLink?.url ?: "").put("missing", sharedLink == null))
+      emit("link", JSONObject().put("url", sharedLink?.url ?: "").put("title", sharedLink?.title ?: "")
+        .put("missing", sharedLink == null))
     }
     fun destroy() {
       if (destroyed) return

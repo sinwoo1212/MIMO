@@ -7,8 +7,8 @@ fun main() {
   check(OverlayLinks.normalize(" https://example.com ") == "https://example.com/")
   check(OverlayLinks.normalize("HTTPS://Example.COM/a%20b?q=one%20two#part") == "https://example.com/a%20b?q=one%20two#part")
   for (bad in listOf("", "example.com", "file:///tmp/a", "javascript:alert(1)", "https://localhost", "https://a:b@example.com")) rejects { OverlayLinks.normalize(bad) }
-  check(OverlayLinks.firstUrl("함께 갈 곳 (https://naver.me/one).") == "https://naver.me/one")
-  check(OverlayLinks.firstUrl("https://user:pass@example.com https://example.org") == "https://example.org/")
+  check(OverlayLinks.sharedLink("함께 갈 곳 (https://naver.me/one).")?.url == "https://naver.me/one")
+  check(OverlayLinks.sharedLink("https://user:pass@example.com https://example.org")?.url == "https://example.org/")
   val naverShort = "https://naver.me/one"
   check(OverlayLinks.sharedLink("[네이버 지도]\n오후의 온도\n서울시 종로구\n$naverShort") ==
     OverlaySharedLink(naverShort, "오후의 온도"))
@@ -16,6 +16,9 @@ fun main() {
   check(OverlayLinks.sharedLink(naverShort, subject = "오후의 온도")?.title == "오후의 온도")
   check(OverlayLinks.sharedLink(naverShort, subject = "네이버 지도", title = "오후의 온도")?.title == "오후의 온도")
   check(OverlayLinks.sharedLink(naverShort)?.title == null)
+  check(OverlayLinks.sharedLink("리네아 손뜨개 한옥공방 국채보상로 492-30\uFEFF https://naver.me/5l2JYJFU") ==
+    OverlaySharedLink("https://naver.me/5l2JYJFU", "리네아 손뜨개 한옥공방"))
+  check(OverlayLinks.sharedLink("카페 492-30 $naverShort")?.title == "카페 492-30")
   check(OverlayLinks.sharedLink("Memo https://example.org", subject = "Subject")?.title == null)
   check(OverlayLinks.naverPreviewUri("https://m.place.naver.com/restaurant/123/home") != null)
   for (url in listOf("http://naver.me/one", "https://naver.me:8443/one", "https://naver.me.example.org/one", "https://user@naver.me/one")) {
@@ -30,6 +33,9 @@ fun main() {
   val mapPage = URI("https://map.naver.com/p/entry/place/2070631791?placePath=%2Fbooking")
   val detailPage = URI("https://m.place.naver.com/restaurant/2070631791/home")
   check(OverlayLinkPreview.placePage(mapPage) == URI("https://m.place.naver.com/place/2070631791/home"))
+  val placeShare = URI("https://m.place.naver.com/share?id=791723321&appMode=summary")
+  check(OverlayLinkPreview.placePage(placeShare) == URI("https://m.place.naver.com/place/791723321/home"))
+  check(OverlayLinkPreview.placePage(URI("https://m.place.naver.com/share?other=1&badid=791723321")) == null)
   check(OverlayLinkPreview.placePage(detailPage) == null)
   check(OverlayLinkPreview.nextPage("""<meta property="og:url" content="$mapPage">""", URI(naverShort)) { it } == mapPage)
   check(OverlayLinkPreview.nextPage("""<meta http-equiv="refresh" content="0; url=https://example.com">""", URI(naverShort)) { it } == null)
@@ -39,13 +45,19 @@ fun main() {
     """<meta property="og:image" content="$photoValue">"""
   check(OverlayLinkPreview.parsePreview(placeHead, detailPage) { it.replace("&amp;", "&") } ==
     OverlayNaverPreview("유진옥", photo))
-  check(OverlayLinkPreview.parsePreview(placeHead.replace("유진옥 : 네이버", "네이버"), detailPage) { it } == null)
+  check(OverlayLinkPreview.parsePreview(placeHead.replace("유진옥 : 네이버", "네이버"), detailPage) { it.replace("&amp;", "&") } ==
+    OverlayNaverPreview(null, photo))
+  check(OverlayLinkPreview.parsePreview(placeHead.replace(photoValue, "https://ssl.pstatic.net/static/naver_logo.png"), detailPage) { it }
+    ?.thumbnailUrl == null)
   check(OverlayLinkPreview.parsePreview(placeHead.replace("search.pstatic.net", "pstatic.net.example.com"), detailPage) { it }
     ?.thumbnailUrl == null)
-  check(OverlayLinks.firstUrl("복사한 링크 없음") == null)
+  check(OverlayLinks.sharedLink("복사한 링크 없음") == null)
   val draft = OverlayLinkDraft("friend", "https://example.com", "가고 싶어", " 같이 가자! ")
   check(draft.body() == "같이 가자!\nhttps://example.com/")
   check(draft.title() == "example.com")
+  check(draft.title("복사한 이름", "페이지 제목") == "복사한 이름")
+  check(draft.copy(customTitle = " 내 제목 ").title("복사한 이름", "페이지 제목") == "내 제목")
+  check(draft.identityKey() != draft.copy(customTitle = "내 제목").identityKey())
   check(draft.identityKey() == OverlayLinkDraft("friend", "https://example.com/", "가고 싶어", "같이 가자!").identityKey())
   check(draft.identityKey() != draft.copy(tag = "재미있어").identityKey())
   check(draft.copy(note = "").body() == "https://example.com/")
