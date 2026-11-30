@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, delimiter } from 'node:path';
@@ -26,6 +27,7 @@ const sdk = process.env.ANDROID_HOME || join(process.env.USERPROFILE, 'AppData/L
 const platform = process.env.MIMO_ANDROID_JAR || join(sdk,'platforms/android-37.0/android.jar');
 const javaHome = process.env.MIMO_JAVA_HOME || (process.platform === 'win32' ? 'C:/Program Files/Android/Android Studio/jbr' : process.env.JAVA_HOME);
 const java = javaHome ? join(javaHome,'bin',process.platform === 'win32' ? 'java.exe' : 'java') : 'java';
+const javap = javaHome ? join(javaHome,'bin',process.platform === 'win32' ? 'javap.exe' : 'javap') : 'javap';
 const jar = javaHome ? join(javaHome,'bin',process.platform === 'win32' ? 'jar.exe' : 'jar') : 'jar';
 const aar = artifact('com.facebook.react','react-android','-debug.aar','0.86.3');
 if (!compiler || !stdlib || !aar || !existsSync(platform)) throw new Error('Installed Kotlin 2.1.20, React Native 0.86.3 and Android SDK 37 caches are required; this check never downloads packages.');
@@ -40,6 +42,11 @@ const classpath = [platform,join(output,'classes.jar'),resources,stdlib,artifact
 const classes = join(output,'compiled');
 execFileSync(java,['-cp',runtime.join(delimiter),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',classpath,'-jvm-target','17','-d',classes,
   ...sources,activityStub,join(root,'tests/native/OverlayLinkDraftTest.kt')],{cwd:root,encoding:'utf8',windowsHide:true,stdio:'inherit',timeout:60000});
+const methods = execFileSync(javap, ['-classpath', classes, 'com.mimo.app.ShareFilesModule'], { encoding: 'utf8', windowsHide: true });
+for (const method of ['pick', 'peek', 'acknowledge']) {
+  assert.match(methods, new RegExp('public final void ' + method + '\\('), method + ' must return JVM void for TurboModule Promise interop');
+}
+console.log('PASS: Android photo share bridge methods use JVM void signatures.');
 execFileSync(java,['-cp',[classes,stdlib].join(delimiter),'com.mimo.app.OverlayLinkDraftTestKt'],{encoding:'utf8',windowsHide:true,stdio:'inherit',timeout:10000});
 console.log('PASS: Kotlin compile of native overlay, bridge, receiver, encrypted session store, API and copy detector against installed Android/RN APIs.');
 console.log('LIMIT: MainActivity is a type stub; APK packaging/resources and actual overlay/device behavior require a full Android build.');

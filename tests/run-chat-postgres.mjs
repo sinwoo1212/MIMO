@@ -43,6 +43,9 @@ try {
     'supabase/migrations/202611290003_home_recent_memories.sql', 'supabase/tests/home_recent_memories.sql']) {
     execFileSync(executable('psql'), [...args, '-q', '-f', join(root, file)], options);
   }
+  for (const file of ['supabase/tests/photo_storage_fixture.sql', 'supabase/migrations/202611300001_photo_share.sql', 'supabase/tests/photo_share.sql']) {
+    execFileSync(executable('psql'), [...args, '-q', '-f', join(root, file)], options);
+  }
   const room = run("select id from public.mimo_chat_rooms where user_high='00000000-0000-0000-0000-000000000002'");
   const prefix = "set role authenticated; set request.jwt.claim.sub='00000000-0000-0000-0000-000000000002'; ";
   const concurrent = promisify(execFile);
@@ -53,7 +56,7 @@ try {
   await Promise.all(Array.from({ length: 6 }, () => concurrent(executable('psql'), [...args, '-Atq', '-c', accepted], options)));
   assert.equal(run("select count(*) from public.mimo_chat_rooms where user_high='00000000-0000-0000-0000-000000000004'"), '1');
   assert.equal(run("select count(*) from public.mimo_chat_members where room_id=(select id from public.mimo_chat_rooms where user_high='00000000-0000-0000-0000-000000000004')"), '2');
-  console.log('PASS: PostgreSQL backfill/rerun, empty rooms for both peers, atomic acceptance/rollback, unread/read monotonicity, paging/reconnect, real RLS/ACL, spoof prevention, 8 concurrent send retries and 6 concurrent acceptances.');
+  console.log('PASS: PostgreSQL backfill/rerun, empty rooms for both peers, atomic acceptance/rollback, unread/read monotonicity, paging/reconnect, real RLS/ACL, spoof prevention, photo Storage RLS, 8 concurrent send retries and 6 concurrent acceptances.');
   console.log('LIMIT: Supabase Realtime network delivery and device lifecycle are not exercised.');
 } finally {
   if (server) {

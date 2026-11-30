@@ -1,7 +1,7 @@
 import { normalizeUrl } from './model.ts';
 import { isNaverFallbackTitle, isNaverPreviewPage } from './linkMetadata.ts';
 
-type Payload = { shareType?: string; value?: string };
+type Payload = { shareType?: string; value?: string; mimeType?: string };
 type ImportedLink = { url: string; title?: string };
 const addressSuffix = /(?:^|\s)(?:[가-힣]+(?:특별자치시|특별자치도|특별시|광역시|도|시|군|구|읍|면|동|리)\s+)*[가-힣0-9·.]+(?:대로|로|길)\s+\d+(?:-\d+)?(?:\s.*)?$/u;
 
@@ -55,4 +55,11 @@ export function parseSharedLink(payloads: Payload[]): ImportedLink | undefined {
     }
   }
   return undefined;
+}
+
+export function classifySharedContent(payloads: Payload[]) {
+  const image = payloads.find(item => item.shareType === 'image' || item.mimeType?.toLowerCase().startsWith('image/'));
+  if (image) return { kind: 'photo' as const, uri: image.value };
+  const link = parseSharedLink(payloads);
+  return link ? { kind: 'link' as const, ...link } : undefined;
 }

@@ -27,7 +27,11 @@
       "expo-font",
       "expo-secure-store",
       ["expo-sharing", {
-        "android": { "enabled": false }
+        "android": { "enabled": false },
+        "ios": {
+          "enabled": true,
+          "activationRule": { "supportsText": true, "supportsWebUrlWithMaxCount": 1, "supportsImageWithMaxCount": 1 }
+        }
       }],
       ["expo-splash-screen", {
         "backgroundColor": "#000000",

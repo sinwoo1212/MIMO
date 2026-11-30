@@ -17,6 +17,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { chatService, useChats } from "../src/chat/ChatProvider";
 import { newClientId } from "../src/chat/model";
+import { PhotoViewer } from "../src/components/PhotoViewer";
 import { AppText, Touch } from "../src/components/ui";
 import { useApp } from "../src/data/AppProvider";
 import { shareToKakao } from "../src/data/kakaoShare";
@@ -34,6 +35,8 @@ import {
 import { shareTags, type ShareTag } from "../src/data/linkTags";
 import { normalizeUrl } from "../src/data/model";
 import { overlayShare } from "../src/data/overlayShare";
+import { createPhotoSender } from "../src/data/photoShare";
+import { discardPhoto, forgetIncomingPhoto, incomingPhoto, pickPhoto, type SharePhoto } from "../src/data/sharePhoto";
 import { parseSharedLink } from "../src/data/sharedLink";
 import { readText } from "../src/friends/clipboard";
 import { Avatar } from "../src/friends/components";
@@ -42,10 +45,12 @@ import { MemoryPhoto } from "../src/memory/components";
 import { useMemoryFlow } from "../src/memory/MemoryFlowProvider";
 import { colors, fonts } from "../src/theme";
 
+const closeIcon = require("../assets/figma/save-close.svg");
 const selectedIcon = require("../assets/figma/share-selected.svg");
 type Preview = { url: string; source: string; metadata?: LinkMetadata };
-type Step = "link" | "friends" | "compose";
-type Operation = "preview" | "save" | "send" | "share";
+type Step = "input" | "friends" | "compose";
+type Operation = "preview" | "save" | "send" | "share" | "pick";
+type Kind = "link" | "photo";
 
 async function fetchPreview(url: string, copiedTitle?: string) {
   let native: LinkMetadata | null | undefined;
@@ -86,12 +91,16 @@ export default function SaveScreen() {
       /* Show manual input for invalid links. */
     }
   }
+  const requestId = typeof shareRequest === "string" ? shareRequest : undefined;
+  const initialPhoto = requestId ? incomingPhoto(requestId) : undefined;
   const initialError =
-    shareError === "no-link"
-      ? "공유된 내용에서 웹 링크를 찾을 수 없어요."
-      : shareError === "no-copied-link"
-        ? "복사한 웹 링크가 없어요. 링크를 다시 복사해 주세요."
-        : "";
+    shareError === "photo-read"
+      ? "공유한 사진을 읽지 못했어요. 앨범에서 다시 선택해 주세요."
+      : shareError === "no-link"
+        ? "공유된 내용에서 웹 링크를 찾을 수 없어요."
+        : shareError === "no-copied-link"
+          ? "복사한 웹 링크가 없어요. 링크를 다시 복사해 주세요."
+          : "";
   return (
     <SaveDraft
       key={
@@ -99,6 +108,9 @@ export default function SaveScreen() {
         (typeof shareRequest === "string" ? shareRequest : "manual")
       }
       initialUrl={initialUrl}
+      initialPhoto={initialPhoto}
+      requestId={requestId}
+      photoError={shareError === "photo-read"}
       initialError={initialError}
       initialTitle={memory?.title}
       initialThumbnail={memory?.thumbnailUrl}
@@ -107,28 +119,34 @@ export default function SaveScreen() {
           ? sharedTitle.trim().slice(0, 120)
           : undefined
       }
-      shareIntent={intent === "share"}
       copiedLinkIntent={intent === "save"}
+      existingMemory={!!memory}
     />
   );
 }
 
 function SaveDraft({
   initialUrl,
+  initialPhoto,
+  requestId,
+  photoError,
   initialError,
   initialTitle,
   initialThumbnail,
   copiedTitle,
-  shareIntent,
   copiedLinkIntent,
+  existingMemory,
 }: {
   initialUrl?: string;
+  initialPhoto?: SharePhoto;
+  requestId?: string;
+  photoError: boolean;
   initialError: string;
   initialTitle?: string;
   initialThumbnail?: string;
   copiedTitle?: string;
-  shareIntent: boolean;
   copiedLinkIntent: boolean;
+  existingMemory: boolean;
 }) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -136,8 +154,17 @@ function SaveDraft({
   const app = useApp();
   const social = useFriends();
   const chat = useChats();
-  const [step, setStep] = useState<Step>(initialUrl ? "friends" : "link");
+  const [step, setStep] = useState<Step>(initialUrl && (copiedLinkIntent || existingMemory) ? "friends" : "input");
+  const [kind, setKind] = useState<Kind>(initialPhoto || photoError ? "photo" : "link");
+  const [photo, setPhoto] = useState(initialPhoto);
+  const [photoPreview, setPhotoPreview] = useState(!!initialPhoto);
+  const [photoTitle, setPhotoTitle] = useState("");
+  const [viewer, setViewer] = useState(false);
+  const localPhoto = useRef(initialPhoto);
+  const formScroll = useRef<ScrollView>(null);
+  const memoFocused = useRef(false);
   const [url, setUrl] = useState(initialUrl ?? "");
+  const pastedLink = useRef<ReturnType<typeof parseSharedLink>>(undefined);
   const [title, setTitle] = useState(
     initialTitle?.slice(0, 120) ?? copiedTitle ?? "",
   );
@@ -152,6 +179,7 @@ function SaveDraft({
         }
       : undefined,
   );
+  const composed = useRef(false);
   const [selectedId, setSelectedId] = useState<string>();
   const [operation, setOperation] = useState<Operation>();
   const [status, setStatus] = useState("");
@@ -164,21 +192,42 @@ function SaveDraft({
   const latest = useRef({ app, chat });
   latest.current = { app, chat };
   const sender = useRef<ReturnType<typeof createLinkSender> | null>(null);
-  if (!sender.current)
+  const roomFor = async (friendId: string) =>
+    (latest.current.chat.chats.find((room) => room.peer.id === friendId) ??
+      (await chatService.list()).find((room) => room.peer.id === friendId))?.id;
+  const photoSender = useRef<ReturnType<typeof createPhotoSender> | null>(null);
+  if (!photoSender.current) photoSender.current = createPhotoSender(roomFor, chatService.sendPhoto);
+  if (!sender.current) {
     sender.current = createLinkSender({
-      async roomFor(friendId) {
-        return (
-          latest.current.chat.chats.find((room) => room.peer.id === friendId) ??
-          (await chatService.list()).find((room) => room.peer.id === friendId)
-        )?.id;
-      },
+      roomFor,
       save: (draft) => latest.current.app.saveSharedLink(draft),
       send: (roomId, body, clientId, link) =>
         chatService.sendLink(roomId, body, clientId, link),
       newId: newClientId,
     });
+  }
   const busy = operation !== undefined;
   const selectedFriend = app.friends.find((friend) => friend.id === selectedId);
+  const hasContent = kind === "photo" ? !!photo : !!preview;
+  const validLink = !!parseSharedLink([{ shareType: "text", value: url }]);
+
+  const photoCleanup = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => {
+    clearTimeout(photoCleanup.current);
+    return () => {
+      photoCleanup.current = setTimeout(() => {
+        if (localPhoto.current) discardPhoto(localPhoto.current.uri);
+        if (requestId) forgetIncomingPhoto(requestId);
+      }, 0);
+    };
+  }, [requestId]);
+
+  useEffect(() => {
+    const subscription = Keyboard.addListener("keyboardDidShow", () => {
+      if (memoFocused.current) formScroll.current?.scrollToEnd({ animated: true });
+    });
+    return () => subscription.remove();
+  }, []);
 
   useEffect(() => {
     if (!initialUrl || initialThumbnail) return;
@@ -252,10 +301,16 @@ function SaveDraft({
       previewTask.current = undefined;
       Keyboard.dismiss();
       setUrl(link.url);
+      if (paste) {
+        pastedLink.current = link;
+        setPreview(undefined);
+        return;
+      }
       setPreview({
         url: link.url,
         source: linkSource(new URL(link.url)),
-        metadata: await fetchPreview(link.url, link.title),
+        metadata: await fetchPreview(link.url, link.title ||
+          (pastedLink.current?.url === link.url ? pastedLink.current.title : undefined)),
       });
     });
   }
@@ -263,17 +318,50 @@ function SaveDraft({
     const pending = previewTask.current;
     return pending?.url === item.url ? pending.result : item.metadata;
   }
+  function updatePhoto(next?: SharePhoto) {
+    const previous = localPhoto.current;
+    if (previous && previous.uri !== next?.uri) discardPhoto(previous.uri);
+    localPhoto.current = next;
+    setPhoto(next);
+    if (!next) setPhotoPreview(false);
+    setError("");
+  }
+  function unreadablePhoto() {
+    updatePhoto();
+    setError("사진을 읽지 못했어요. 앨범에서 다시 선택해 주세요.");
+  }
+  function selectPhoto() {
+    void run("pick", async () => {
+      Keyboard.dismiss();
+      const result = await pickPhoto();
+      if (result) updatePhoto(result);
+    });
+  }
+  function showPhoto() {
+    Keyboard.dismiss();
+    setViewer(true);
+  }
   function send() {
-    if (!selectedFriend || !preview || !tag) return;
+    if (!selectedFriend || !hasContent || !tag) return;
     void run("send", async () => {
-      const roomId = await sender.current!.send({
-        friendId: selectedFriend.id,
-        url: preview.url,
-        title,
-        note,
-        tag,
-        metadata: await metadataFor(preview),
-      });
+      let roomId: string;
+      if (kind === "photo" && photo) {
+        roomId = await photoSender.current!(selectedFriend.id, photo, {
+          title: photoTitle.trim(),
+          note: note.trim(),
+          tags: [tag],
+        });
+      } else if (kind === "link" && preview) {
+        const metadata = await metadataFor(preview);
+        roomId = await sender.current!.send({
+          friendId: selectedFriend.id,
+          url: preview.url,
+          title,
+          note,
+          tag,
+          metadata: { ...metadata, title: metadata?.title || new URL(preview.url).hostname },
+        });
+      } else return;
       Keyboard.dismiss();
       void chat.refresh();
       locked.current = false;
@@ -309,6 +397,7 @@ function SaveDraft({
       Keyboard.dismiss();
       setError("");
       setStatus("");
+      if (next === "compose") composed.current = true;
       setStep(next);
     }
   }
@@ -331,16 +420,15 @@ function SaveDraft({
         style={[
           s.sheet,
           {
-            maxHeight: height - insets.top - 12,
-            paddingBottom: Math.max(30, insets.bottom + 12),
-            paddingTop: step === "compose" ? 24 : 20,
-            gap: step === "compose" ? 24 : 20,
+            maxHeight: height - insets.top - 6,
+            ...(step === "compose" ? { height: kind === "photo" ? 792 : 670 } : {}),
+            paddingBottom: Math.max(18, insets.bottom + 6),
           },
         ]}
       >
         <View style={s.header}>
           <AppText accessibilityRole="header" weight="bold" style={s.title}>
-            {step === "link" && !shareIntent ? "링크 저장" : "친구에게 보내기"}
+            {step === "input" ? (kind === "photo" ? "사진 저장" : "링크 저장") : "친구에게 보내기"}
           </AppText>
           <Touch
             accessibilityLabel="닫기"
@@ -348,19 +436,37 @@ function SaveDraft({
             onPress={close}
             style={s.close}
           >
-            <AppText style={s.closeText}>✕</AppText>
+            <Image source={closeIcon} style={s.closeIcon} accessible={false} />
           </Touch>
         </View>
         <ScrollView
-          style={s.scroll}
+          ref={formScroll}
+          style={[s.scroll, step === "compose" && s.composeScroll]}
           contentContainerStyle={[
             s.content,
-            { gap: step === "compose" ? 24 : 20 },
+            { gap: step === "compose" ? 18 : 12 },
           ]}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
         >
-          {step === "link" && (
+          {step === "input" && (
+            <View accessibilityRole="tablist" style={s.tabs}>
+              {(["link", "photo"] as const).map(value => (
+                <Touch key={value} accessibilityRole="tab" accessibilityState={{ selected: kind === value }}
+                  disabled={busy} onPress={() => { Keyboard.dismiss(); setKind(value); setError(""); }}
+                  style={[s.tab, kind === value && s.activeTab]}>
+                  <AppText weight="semibold" style={[s.tabText, kind === value && s.activeTabText]}>
+                    {value === "link" ? "링크" : "사진·스크린샷"}
+                  </AppText>
+                </Touch>
+              ))}
+            </View>
+          )}
+          {step === "input" && kind === "photo" && (photo ? (
+            <PhotoAttachment key={photo.uri} photo={photo} busy={busy} onOpen={showPhoto} onChange={selectPhoto}
+              onRemove={() => updatePhoto()} onReadError={() => { if (localPhoto.current?.uri === photo.uri) unreadablePhoto(); }} preview={photoPreview} />
+          ) : <PhotoPicker busy={busy} onPress={selectPhoto} />)}
+          {step === "input" && kind === "link" && (
             <>
               <View style={s.urlField}>
                 <TextInput
@@ -369,6 +475,7 @@ function SaveDraft({
                   placeholderTextColor={colors.muted}
                   value={url}
                   onChangeText={(value) => {
+                    pastedLink.current = undefined;
                     setUrl(value);
                     setPreview(undefined);
                     setTitle("");
@@ -378,7 +485,7 @@ function SaveDraft({
                   autoCorrect={false}
                   keyboardType="url"
                   returnKeyType="go"
-                  onSubmitEditing={() => importLink()}
+                  onSubmitEditing={() => { if (validLink) importLink(); }}
                   editable={!busy}
                   style={s.urlInput}
                 />
@@ -402,7 +509,7 @@ function SaveDraft({
                       accessibilityLabel="링크 제목"
                       value={title}
                       onChangeText={setTitle}
-                      placeholder={preview.metadata?.title || preview.source}
+                      placeholder={preview.metadata?.title || new URL(preview.url).hostname}
                       placeholderTextColor={colors.text}
                       maxLength={120}
                       editable={!busy}
@@ -413,27 +520,7 @@ function SaveDraft({
                     </AppText>
                   </View>
                 </View>
-              ) : (
-                <Primary
-                  label={operation === "preview" ? "가져오는 중…" : "미리보기"}
-                  disabled={busy || !url.trim()}
-                  onPress={() => importLink()}
-                />
-              )}
-              {preview && (
-                <>
-                  <Primary
-                    label="친구에게 보내기"
-                    disabled={busy}
-                    onPress={() => changeStep("friends")}
-                  />
-                  <Touch disabled={busy} onPress={saveOnly}>
-                    <AppText weight="semibold">
-                      {operation === "save" ? "저장 중…" : "나에게 링크 저장"}
-                    </AppText>
-                  </Touch>
-                </>
-              )}
+              ) : null}
             </>
           )}
           {step === "friends" && (
@@ -491,10 +578,10 @@ function SaveDraft({
               </View>
               <Primary
                 label={label}
-                disabled={busy || !selectedFriend || !preview}
+                disabled={busy || !selectedFriend || (!hasContent && !composed.current)}
                 onPress={() => changeStep("compose")}
               />
-              <Touch
+              {kind === "link" && <Touch
                 accessibilityHint="받을 사람은 카카오톡에서 선택해요."
                 disabled={busy || !url.trim()}
                 onPress={shareWithKakao}
@@ -503,7 +590,7 @@ function SaveDraft({
                 <AppText weight="semibold" style={s.buttonLabel}>
                   카카오톡 친구에게 공유
                 </AppText>
-              </Touch>
+              </Touch>}
             </>
           )}
           {step === "compose" && (
@@ -541,7 +628,23 @@ function SaveDraft({
                   <AppText weight="semibold">보낼 친구 선택</AppText>
                 )}
               </Touch>
-              {preview && (
+              {kind === "photo" && (
+                <>
+                  <View style={s.section}>
+                    <AppText weight="semibold" style={s.sectionTitle}>사진 제목</AppText>
+                    <TextInput accessibilityLabel="사진 제목" value={photoTitle} onChangeText={setPhotoTitle}
+                      placeholder="사진 제목을 입력해 주세요" placeholderTextColor={colors.muted}
+                      maxLength={120} editable={!busy} style={[s.linkTitle, s.composeTitle]} />
+                  </View>
+                  {photo ? <PhotoAttachment key={photo.uri} photo={photo} busy={busy} onOpen={showPhoto}
+                    onChange={selectPhoto} onRemove={() => updatePhoto()} onReadError={unreadablePhoto} compose />
+                    : <View style={s.section}>
+                      <AppText weight="semibold" style={s.sectionTitle}>첨부 이미지</AppText>
+                      <PhotoPicker busy={busy} onPress={selectPhoto} />
+                    </View>}
+                </>
+              )}
+              {kind === "link" && preview && (
                 <View style={s.section}>
                   <AppText weight="semibold" style={s.sectionTitle}>
                     링크 제목
@@ -558,7 +661,7 @@ function SaveDraft({
                         accessibilityLabel="링크 제목"
                         value={title}
                         onChangeText={setTitle}
-                        placeholder={preview.metadata?.title || preview.source}
+                        placeholder={preview.metadata?.title || new URL(preview.url).hostname}
                         placeholderTextColor={colors.muted}
                         maxLength={120}
                         editable={!busy}
@@ -615,6 +718,11 @@ function SaveDraft({
                     placeholderTextColor="#696E79"
                     value={note}
                     onChangeText={setNote}
+                    onFocus={() => {
+                      memoFocused.current = true;
+                      if (Keyboard.isVisible()) formScroll.current?.scrollToEnd({ animated: true });
+                    }}
+                    onBlur={() => { memoFocused.current = false; }}
                     maxLength={100}
                     editable={!busy}
                     multiline
@@ -626,12 +734,7 @@ function SaveDraft({
                   </AppText>
                 </View>
               </View>
-              <Primary
-                label={operation === "send" ? "보내는 중…" : label}
-                disabled={busy || !tag || !selectedFriend || !preview}
-                onPress={send}
-              />
-              {copiedLinkIntent && preview && (
+              {kind === "link" && copiedLinkIntent && preview && (
                 <Touch disabled={busy} onPress={saveOnly}>
                   <AppText weight="semibold">
                     {operation === "save" ? "저장 중…" : "나에게 링크 저장"}
@@ -655,9 +758,67 @@ function SaveDraft({
             </AppText>
           )}
         </ScrollView>
+        {step === "input" && (
+          <Primary label={operation === "preview" ? "가져오는 중…" :
+            (kind === "photo" ? photoPreview : !!preview) ? "친구에게 보내기" : "미리보기"}
+            disabled={busy || (kind === "photo" ? !photo : !validLink)}
+            onPress={() => {
+              if (kind === "photo") {
+                if (photoPreview) changeStep("friends");
+                else setPhotoPreview(true);
+              } else if (preview) changeStep("friends");
+              else importLink();
+            }} />
+        )}
+        {step === "input" && kind === "link" && preview && (
+          <Touch disabled={busy} onPress={saveOnly} style={s.secondary}>
+            <AppText weight="semibold">
+              {operation === "save" ? "저장 중…" : "나에게 링크 저장"}
+            </AppText>
+          </Touch>
+        )}
+        {step === "compose" && <Primary label={operation === "send" ? "보내는 중…" : label}
+          disabled={busy || !tag || !selectedFriend || !hasContent} onPress={send} />}
       </View>
+      {viewer && photo && <PhotoViewer uri={photo.uri} title={photoTitle} onClose={() => setViewer(false)} />}
     </KeyboardAvoidingView>
   );
+}
+
+function PhotoPicker({ busy, onPress }: { busy: boolean; onPress(): void }) {
+  return <Touch accessibilityLabel="앨범에서 선택" disabled={busy} onPress={onPress} style={s.picker}>
+    <AppText weight="semibold" style={s.plus}>+</AppText>
+    <AppText weight="semibold">앨범에서 선택</AppText>
+    <AppText style={s.caption}>사진 또는 스크린샷 1장</AppText>
+  </Touch>;
+}
+
+function PhotoAttachment({ photo, busy, onOpen, onChange, onRemove, onReadError, compose, preview }: {
+  photo: SharePhoto; busy: boolean; compose?: boolean; preview?: boolean;
+  onOpen(): void; onChange(): void; onRemove(): void; onReadError(): void;
+}) {
+  const [isLandscape, setIsLandscape] = useState(false);
+  const actions = <View style={s.photoActions}>
+    <AppText weight={compose ? "semibold" : "regular"} style={[s.photoLabel, compose ? s.sectionTitle : s.caption]}>
+      {compose ? "첨부 이미지" : "사진 1장"}
+    </AppText>
+    <Touch accessibilityLabel="사진 변경" onPress={onChange} disabled={busy} style={s.mini}>
+      <AppText weight="semibold">변경</AppText>
+    </Touch>
+    <Touch accessibilityLabel="사진 삭제" onPress={onRemove} disabled={busy} style={s.mini}>
+      <AppText weight="semibold">삭제</AppText>
+    </Touch>
+  </View>;
+  return <View style={s.section}>
+    {compose && actions}
+    <Touch disabled={busy} onPress={onOpen} accessibilityLabel="첨부 이미지 전체 보기" style={s.photoCard}>
+      <Image source={photo.uri} contentFit={isLandscape ? "cover" : "contain"} accessible={false}
+        onLoad={({ source }) => setIsLandscape(source.width >= source.height)}
+        onError={onReadError}
+        style={[s.photo, { height: compose ? 110 : preview ? 182 : 142 }]} />
+    </Touch>
+    {!compose && actions}
+  </View>;
 }
 
 function Primary({
@@ -670,21 +831,22 @@ function Primary({
   onPress(): void;
 }) {
   return (
-    <Touch
+    <Pressable
+      accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={[s.primary, disabled && s.disabled]}
+      style={({ pressed }) => [s.primary, disabled && s.disabled, pressed && s.primaryPressed]}
     >
       <AppText
         weight="semibold"
         numberOfLines={1}
-        style={[s.buttonLabel, s.primaryText]}
+        style={[s.buttonLabel, s.primaryText, disabled && s.disabledText]}
       >
         {label}
       </AppText>
-    </Touch>
+    </Pressable>
   );
 }
 
@@ -707,13 +869,15 @@ const s = StyleSheet.create({
     borderTopLeftRadius: 30,
     borderTopRightRadius: 30,
     paddingHorizontal: 24,
-    gap: 24,
+    gap: 12,
+    paddingTop: 18,
   },
-  header: { flexDirection: "row", alignItems: "center", gap: 12, height: 32 },
+  header: { flexDirection: "row", alignItems: "center", gap: 12, height: 46 },
   title: { flex: 1, fontSize: 22, lineHeight: 31 },
-  close: { marginRight: -10, marginVertical: -6 },
-  closeText: { fontSize: 22, lineHeight: 32, color: "#696E79" },
+  close: { width: 44, height: 44 },
+  closeIcon: { width: 20, height: 20 },
   scroll: { flexGrow: 0, flexShrink: 1 },
+  composeScroll: { flexGrow: 1 },
   content: { gap: 24 },
   friendList: { gap: 20 },
   friendRow: {
@@ -735,7 +899,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderRadius: 18,
-    backgroundColor: "#F7F8FA",
+    backgroundColor: "#F3F4F6",
   },
   recipientAvatar: { width: 58, alignItems: "center", gap: 6 },
   avatarName: { fontSize: 12, lineHeight: 17, maxWidth: 58 },
@@ -759,7 +923,7 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#E3E5E9",
     borderRadius: 16,
-    backgroundColor: "#F7F8FA",
+    backgroundColor: "#F3F4F6",
     paddingHorizontal: 16,
     paddingTop: 16,
     paddingBottom: 12,
@@ -775,7 +939,9 @@ const s = StyleSheet.create({
   },
   counter: { textAlign: "right" },
   primary: {
-    minHeight: 54,
+    justifyContent: "center",
+    alignItems: "center",
+    minHeight: 52,
     paddingHorizontal: 20,
     paddingVertical: 16,
     borderRadius: 18,
@@ -783,16 +949,30 @@ const s = StyleSheet.create({
   },
   buttonLabel: { fontSize: 16, lineHeight: 22 },
   primaryText: { color: colors.surface },
-  disabled: { opacity: 0.4 },
+  primaryPressed: { opacity: 0.7 },
+  disabled: { backgroundColor: "#757575" },
+  disabledText: { color: "#EAEAEA" },
   secondary: { paddingVertical: 16, minHeight: 54, borderRadius: 18 },
   error: { color: colors.error, fontSize: 13, lineHeight: 19 },
   empty: { gap: 12, paddingVertical: 12 },
+  tabs: { flexDirection: "row", gap: 6 },
+  tab: { flex: 1, backgroundColor: "#F3F4F6", borderRadius: 11, minHeight: 36 },
+  activeTab: { backgroundColor: colors.text },
+  tabText: { fontSize: 14, color: colors.muted },
+  activeTabText: { color: colors.surface },
+  picker: { minHeight: 116, gap: 5, backgroundColor: "#F3F4F6", borderRadius: 16 },
+  plus: { fontSize: 23, lineHeight: 26 },
+  photoCard: { backgroundColor: "#F3F4F6", borderRadius: 16, paddingHorizontal: 10, paddingVertical: 6 },
+  photo: { width: "100%", borderRadius: 12 },
+  photoActions: { flexDirection: "row", alignItems: "center", gap: 6 },
+  photoLabel: { flex: 1 },
+  mini: { minHeight: 40, paddingHorizontal: 12, borderRadius: 12, backgroundColor: "#F3F4F6" },
   urlField: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
     borderRadius: 18,
-    backgroundColor: "#F7F8FA",
+    backgroundColor: "#F3F4F6",
     paddingHorizontal: 12,
   },
   urlInput: {
@@ -807,7 +987,7 @@ const s = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 16,
-    backgroundColor: "#F7F8FA",
+    backgroundColor: "#F3F4F6",
   },
   previewText: { flex: 1, gap: 4 },
   linkTitle: {
