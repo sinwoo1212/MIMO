@@ -4,6 +4,7 @@ import { FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../src/auth/AuthProvider';
 import { chatService, useChats } from '../../src/chat/ChatProvider';
+import { useApp } from '../../src/data/AppProvider';
 import { AppText, EmptyState, Loading, Touch } from '../../src/components/ui';
 import { Avatar } from '../../src/friends/components';
 import { useFriends } from '../../src/friends/FriendProvider';
@@ -22,6 +23,7 @@ export default function ScheduleHoursScreen() {
   const { session } = useAuth();
   const friends = useFriends();
   const chats = useChats();
+  const { data } = useApp();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [editedHours, setEditedHours] = useState<number[]>();
@@ -56,8 +58,13 @@ export default function ScheduleHoursScreen() {
           (await chatService.list()).find(chat => chat.peer.id === peerId)?.id;
         if (!roomId) throw new Error('친구와의 채팅방을 찾지 못했어요. 다시 시도해주세요.');
         const id = proposalIdFor(roomId, date);
-        const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-        const result = await scheduleService.share(id, roomId, scheduleMemory(target.memory), date, zone, choices);
+        const zone = target.scheduleTimeZone ?? (new Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
+        const localKey = target.memory.sharedMemoryId
+          ? data.links.find(link => link.url === target.memory.url)?.id
+          : target.memory.id;
+        const result = await scheduleService.shareLinked(id, roomId, scheduleMemory(target.memory), date, zone, choices, {
+          sharedMemoryId: target.memory.sharedMemoryId, localKey, previousId: target.previousScheduleId,
+        });
         if (result.organizer_hours.join(',') !== choices.join(',')) await scheduleService.updateHours(id, choices);
         void chats.refresh();
         lock.current = false;

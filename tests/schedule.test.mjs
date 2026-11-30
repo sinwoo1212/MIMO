@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calendarMonth, calendarWeeks, commonHours, dateLabel, hourLabel, hours, localDay, toggleHour } from '../src/memory/scheduleModel.ts';
+import { calendarMonth, calendarWeeks, commonHours, dateLabel, hourLabel, hours, localDay, overlapRanges, proposalLabel, proposalStarts, schedulePhase, toggleHour } from '../src/memory/scheduleModel.ts';
 import { createScheduleService, scheduleMemory } from '../src/memory/scheduleService.ts';
 
 test('calendar uses the local day, handles month boundaries and displays six-week months', () => {
@@ -44,4 +44,29 @@ test('schedule sharing uses the real memory, keeps private notes out, and maps m
     }, visit_day: '2026-11-30', zone: 'Asia/Seoul', available_hours: [0, 23],
   } });
   await assert.rejects(service.get('draft-id-1'), /서버 업데이트/);
+});
+
+test('recommendation chooses the first half hour, merges adjacent slots and excludes touching boundaries', () => {
+  assert.deepEqual(overlapRanges([16, 14, 15], [17, 16, 15]), [{ start: 900, end: 1020 }]);
+  assert.deepEqual(overlapRanges([14], [15]), []);
+  assert.deepEqual(overlapRanges([0, 2, 23], [0, 2, 23]), [{ start: 0, end: 60 }, { start: 120, end: 180 }, { start: 1380, end: 1440 }]);
+  assert.deepEqual(proposalStarts([14, 15], [15, 16]), [900, 930]);
+  assert.equal(proposalLabel(900), '15:00–15:30');
+  assert.equal(proposalLabel(1410), '23:30–24:00');
+});
+
+test('both participants see the appropriate state, including legacy schedules', () => {
+  const shared = { created_by: 'host', organizer_hours: [14, 15], guest_hours: null };
+  assert.equal(schedulePhase(shared, 'host'), 'waiting');
+  assert.equal(schedulePhase(shared, 'guest'), 'respond');
+  const both = { ...shared, guest_hours: [15, 16] };
+  assert.equal(schedulePhase(both, 'guest'), 'recommend');
+  assert.equal(schedulePhase(both, 'host'), 'recommend');
+  assert.equal(schedulePhase({ ...both, guest_hours: [16] }, 'host'), 'noOverlap');
+  const proposed = { ...both, proposed_start: 900, proposed_by: 'guest' };
+  assert.equal(schedulePhase(proposed, 'guest'), 'proposed');
+  assert.equal(schedulePhase(proposed, 'host'), 'accept');
+  for (const user of ['host', 'guest']) {
+    assert.equal(schedulePhase({ ...proposed, confirmed_at: '2026-12-01T03:00:00Z' }, user), 'confirmed');
+  }
 });

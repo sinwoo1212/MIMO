@@ -10,6 +10,7 @@ import { useChats } from '../../src/chat/ChatProvider';
 import { useRoom } from '../../src/chat/useRoom';
 import { messageDay, messageTime } from '../../src/chat/model';
 import type { Message } from '../../src/chat/types';
+import { ChatScheduleCard } from '../../src/chat/ChatScheduleCard';
 import { ChatPhotoCard } from '../../src/chat/ChatPhotoCard';
 import { PhotoViewer } from '../../src/components/PhotoViewer';
 import { SharedMemoryCard } from '../../src/chat/SharedMemoryCard';
@@ -38,17 +39,16 @@ function Room({ id, userId }: { id: string; userId: string }) {
     const dayStart = !previous || new Date(previous.created_at).toDateString() !== new Date(item.created_at).toDateString();
     return <View style={{ gap: 14 }}>
       {dayStart ? <AppText style={s.day}>{messageDay(item.created_at)}</AppText> : null}
-      {!!body && <View style={[s.messageRow, mine && { justifyContent: 'flex-end' }]}>
+      {scheduleId && <ChatScheduleCard id={scheduleId} schedule={room.schedules[scheduleId]} fallback={item.body}
+        userId={userId} mine={mine} peer={chat?.peer} time={messageTime(item.created_at)}
+        messageVersion={item.schedule_proposal_version} messageStart={item.schedule_proposal_start}
+        read={mine && !!chat && item.seq <= chat.peerReadSeq} />}
+      {!scheduleId && !!body && <View style={[s.messageRow, mine && { justifyContent: 'flex-end' }]}>
         {!mine && chat ? <Avatar profile={chat.peer} size={32} /> : null}
         <View style={{ maxWidth: '82%', gap: 5, alignItems: mine ? 'flex-end' : 'flex-start' }}>
           {!mine && chat ? <AppText style={s.name}>{chat.peer.name}</AppText> : null}
           <View style={[s.bubbleLine, mine && { flexDirection: 'row-reverse' }]}>
-            {scheduleId ? <Touch accessibilityLabel={item.body + ', 일정 열기'}
-              onPress={() => router.push({ pathname: '/schedule/[id]', params: { id: scheduleId } })}
-              style={[s.bubble, mine ? s.sent : s.received]}>
-              <AppText style={{ color: mine ? colors.surface : colors.text }}>{item.body}</AppText>
-              <AppText weight="semibold" style={{ color: mine ? colors.surface : colors.text }}>일정 열기 ›</AppText>
-            </Touch> : <View style={[s.bubble, mine ? s.sent : s.received]}><AppText style={{ color: mine ? colors.surface : colors.text }}>{body}</AppText></View>}
+            <View style={[s.bubble, mine ? s.sent : s.received]}><AppText style={{ color: mine ? colors.surface : colors.text }}>{body}</AppText></View>
             <View><AppText style={s.time}>{mine && chat && item.seq <= chat.peerReadSeq ? '읽음' : ''}</AppText><AppText style={s.time}>{messageTime(item.created_at)}</AppText></View>
           </View>
         </View>
