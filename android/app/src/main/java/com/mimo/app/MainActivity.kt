@@ -15,6 +15,7 @@ import expo.modules.ReactActivityDelegateWrapper
 class MainActivity : ReactActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     CopiedLinkNotification.acceptTap(this, intent)
+    if (savedInstanceState == null) acceptShare(intent)
     // Set the theme to AppTheme BEFORE onCreate to support
     // coloring the background, status bar, and navigation bar.
     // This is required for expo-splash-screen.
@@ -27,6 +28,7 @@ class MainActivity : ReactActivity() {
 
   override fun onNewIntent(intent: Intent) {
     CopiedLinkNotification.acceptTap(this, intent)
+    acceptShare(intent)
     if (hasWindowFocus()) captureCopiedLink()
     super.onNewIntent(intent)
   }
@@ -34,6 +36,12 @@ class MainActivity : ReactActivity() {
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     if (hasFocus) captureCopiedLink()
     super.onWindowFocusChanged(hasFocus)
+  }
+
+  private fun acceptShare(intent: Intent) {
+    ShareFiles.accept(applicationContext, intent) {
+      reactHost?.currentReactContext?.emitDeviceEvent("mimoShareReady")
+    }
   }
 
   private fun captureCopiedLink() {

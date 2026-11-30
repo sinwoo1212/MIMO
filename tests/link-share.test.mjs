@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLinkSender, mergeSharedLink, recipientLabel, shareBody } from '../src/data/linkShare.ts';
+import { classifySharedContent } from '../src/data/sharedLink.ts';
 import { createShareInbox } from '../src/data/pendingShare.ts';
 import { createLink, emptyData, parseData } from '../src/data/model.ts';
 import { searchMemories, sharedMemories } from '../src/data/memorySearch.ts';
@@ -116,4 +117,27 @@ test('failed inbox writes remain retryable without clearing an earlier share', a
   await inbox.add({ id: 'new', url: draft.url });
   await inbox.acknowledge('old');
   assert.equal((await inbox.peek()).id, 'new');
+});
+
+test('image shares take precedence over text links, including generic image attachments', () => {
+  const link = { shareType: 'text', value: '공유: https://example.com/' };
+  assert.deepEqual(classifySharedContent([link, { shareType: 'file', mimeType: 'image/png', value: 'file:///cache/photo.png' }]),
+    { kind: 'photo', uri: 'file:///cache/photo.png' });
+  assert.deepEqual(classifySharedContent([link]), { kind: 'link', url: 'https://example.com/' });
+  assert.deepEqual(classifySharedContent([link, { shareType: 'image' }]), { kind: 'photo', uri: undefined });
+});
+
+test('photo and copied-link drafts persist in order and repeated delivery uses one request', async () => {
+  let value;
+  const storage = { read: async () => value ?? null, write: async (next) => { value = next; } };
+  const photo = { id: 'image-1', photo: { uri: 'file:///cache/photo.png', mime: 'image/png' } };
+  const copy = { id: 'link-1', url: 'https://example.com/', intent: 'save' };
+  const first = createShareInbox(storage);
+  await Promise.all([first.add(photo), first.add(photo), first.add(copy)]);
+  const restarted = createShareInbox(storage);
+  assert.deepEqual(await restarted.peek(), photo);
+  await restarted.acknowledge(photo.id);
+  assert.deepEqual(await restarted.peek(), copy);
+  await restarted.acknowledge(copy.id);
+  assert.equal(await restarted.peek(), undefined);
 });

@@ -1,10 +1,8 @@
 const { withAndroidManifest, withAndroidStyles, withAppBuildGradle } = require('@expo/config-plugins');
 
 const activity = {
-  $: { 'android:name': '.OverlayShareActivity', 'android:exported': 'true', 'android:theme': '@style/Theme.Mimo.ShareOverlay',
+  $: { 'android:name': '.OverlayShareActivity', 'android:exported': 'false', 'android:theme': '@style/Theme.Mimo.ShareOverlay',
     'android:excludeFromRecents': 'true', 'android:taskAffinity': '', 'android:windowSoftInputMode': 'adjustResize' },
-  'intent-filter': [{ action: [{ $: { 'android:name': 'android.intent.action.SEND' } }],
-    category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }], data: [{ $: { 'android:mimeType': 'text/plain' } }] }],
 };
 module.exports = function withAndroidOverlayShare(config) {
   config = withAndroidManifest(config, mod => {
@@ -15,9 +13,20 @@ module.exports = function withAndroidOverlayShare(config) {
     }
     const app = manifest.application[0];
     const main = app.activity.find(item => item.$['android:name'] === '.MainActivity');
-    // Expo's receiver launches the full app. The dedicated native receiver owns text shares.
-    if (main) main['intent-filter'] = (main['intent-filter'] || []).filter(filter =>
-      !(filter.action || []).some(item => item.$['android:name'] === 'android.intent.action.SEND'));
+    if (main) {
+      const actions = ['android.intent.action.SEND', 'android.intent.action.SEND_MULTIPLE'];
+      const filters = (main['intent-filter'] || []).filter(filter =>
+        !(filter.action || []).some(item => actions.includes(item.$['android:name'])));
+      for (const [index, action] of actions.entries()) {
+        const types = index === 0 ? ['text/plain', 'image/*'] : ['image/*'];
+        filters.push({
+          action: [{ $: { 'android:name': action } }],
+          category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
+          data: types.map(type => ({ $: { 'android:mimeType': type } })),
+        });
+      }
+      main['intent-filter'] = filters;
+    }
     app.activity = app.activity.filter(item => item.$['android:name'] !== '.OverlayShareActivity');
     app.activity.push(JSON.parse(JSON.stringify(activity)));
     return mod;

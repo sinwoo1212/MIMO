@@ -1,17 +1,18 @@
+import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto';
 import { router, useGlobalSearchParams, usePathname, useRootNavigationState } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, DeviceEventEmitter, Linking } from 'react-native';
 import SQLiteStorage from 'expo-sqlite/kv-store';
+import { androidShare, discardPhoto, importSharedPhoto, inspectPhoto, stageIncomingPhoto } from './sharePhoto';
 import { copiedLink } from './copiedLink';
+import { isNaverFallbackTitle, isNaverPreviewPage } from './linkMetadata';
 import { createShareInbox, type PendingShare } from './pendingShare';
-import { isCopiedLinkPath, isSharingPath, parseSharedLink } from './sharedLink';
+import { classifySharedContent, isCopiedLinkPath, isSharingPath, parseSharedLink } from './sharedLink';
 
 const inbox = createShareInbox({
   read: () => SQLiteStorage.getItem('mimo-pending-shares-v1'),
   write: value => SQLiteStorage.setItem('mimo-pending-shares-v1', value),
 });
-let requestId = 0;
-const identity = () => `${Date.now()}-${++requestId}`;
 
 export function IncomingLink({ signedIn }: { signedIn: boolean }) {
   const navigationReady = !!useRootNavigationState()?.key;
@@ -46,21 +47,54 @@ export function IncomingLink({ signedIn }: { signedIn: boolean }) {
       await publish();
     }
     async function collectShares() {
-      try {
+      if (androidShare) {
+        for (let item = await androidShare.peek(); item; item = await androidShare.peek()) {
+          const { id, texts = [], title, imageUri, photoError } = item;
+          let pending: PendingShare;
+          if (imageUri) {
+            try { pending = { id, photo: await inspectPhoto(imageUri) }; }
+            catch { discardPhoto(imageUri); pending = { id, error: 'photo-read' }; }
+          } else if (photoError) pending = { id, error: 'photo-read' };
+          else {
+            const link = parseSharedLink(texts.map(value => ({ shareType: 'text', value })));
+            if (link) {
+              const subject = title?.trim();
+              const isFallback = subject && isNaverPreviewPage(link.url) && isNaverFallbackTitle(link.url, subject);
+              pending = { id, ...link, title: link.title || (isFallback ? undefined : subject) };
+            } else pending = { id, error: 'no-link' };
+          }
+          await inbox.add(pending);
+          await androidShare.acknowledge(id);
+        }
+      } else {
+        // Expo Sharing receives iOS shares and supports older Android binaries.
         const sharing = await import('expo-sharing');
         const payloads = sharing.getSharedPayloads();
         if (payloads.length) {
-          const link = parseSharedLink(payloads);
-          await inbox.add({ id: identity(), ...(link ?? { error: 'no-link' as const }) });
-          sharing.clearSharedPayloads();
-          await publish();
+          const snapshot = JSON.stringify(payloads);
+          const id = await digestStringAsync(CryptoDigestAlgorithm.SHA256, snapshot);
+          const content = classifySharedContent(payloads);
+          let pending: PendingShare;
+          if (content?.kind === 'photo') {
+            try {
+              if (!content.uri?.startsWith('file:') && !content.uri?.startsWith('content:')) throw new Error();
+              pending = { id, photo: await importSharedPhoto(content.uri, id) };
+            } catch { pending = { id, error: 'photo-read' }; }
+          } else if (content?.kind === 'link') {
+            pending = { id, url: content.url, title: content.title };
+          } else pending = { id, error: 'no-link' };
+          await inbox.add(pending);
+          if (JSON.stringify(sharing.getSharedPayloads()) === snapshot) sharing.clearSharedPayloads();
+          else checkShares();
         }
-      } catch { /* A native build without expo-sharing still supports manual paste. */ }
+      }
+      await publish();
     }
     function checkCopies() { copies = copies.then(collectCopies).catch(() => undefined); }
     function checkShares() { shares = shares.then(collectShares).catch(() => undefined); }
     function check() { checkCopies(); checkShares(); }
     const copied = DeviceEventEmitter.addListener('mimoCopiedLinkReady', checkCopies);
+    const media = DeviceEventEmitter.addListener('mimoShareReady', checkShares);
     const links = Linking.addEventListener('url', ({ url }) => {
       if (isCopiedLinkPath(url)) checkCopies();
       if (isSharingPath(url)) checkShares();
@@ -68,7 +102,7 @@ export function IncomingLink({ signedIn }: { signedIn: boolean }) {
     const appState = AppState.addEventListener('change', state => { if (state === 'active') check(); });
     const focus = AppState.addEventListener('focus', check);
     check();
-    return () => { active = false; copied.remove(); links.remove(); appState.remove(); focus.remove(); };
+    return () => { active = false; copied.remove(); media.remove(); links.remove(); appState.remove(); focus.remove(); };
   }, []);
 
   useEffect(() => {
@@ -79,9 +113,10 @@ export function IncomingLink({ signedIn }: { signedIn: boolean }) {
     }
     if (!canOpen || opening.current === pending.id) return;
     opening.current = pending.id;
+    if (pending.photo) stageIncomingPhoto(pending.id, pending.photo);
     router.push({ pathname: '/save', params: {
       shareRequest: pending.id,
-      ...(pending.url ? { sharedUrl: pending.url } : { shareError: pending.error }),
+      ...(pending.url ? { sharedUrl: pending.url } : pending.error ? { shareError: pending.error } : {}),
       ...(pending.title ? { sharedTitle: pending.title } : {}),
       ...(pending.intent ? { intent: pending.intent } : {}),
     } });

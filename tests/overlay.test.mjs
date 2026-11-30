@@ -86,7 +86,7 @@ test('overlay receipts validate before local persistence; incomplete/corrupt rec
   assert.equal(parseOverlayReceipts(JSON.stringify([{ ...receipt, thumbnailUrl: 'https://pstatic.net.example.org/a.jpg' }]))[0].metadata, undefined);
   for(const changes of [{tag:'bad'},{url:'file:///tmp/a'},{note:'가'.repeat(101)},{id:''}])assert.throws(()=>parseOverlayReceipts(JSON.stringify([{...receipt,...changes}])));
 });
-test('Expo regeneration keeps one dedicated receiver and native assets, preserving other intents',async()=>{
+test('Expo regeneration keeps one share filter per action and preserves native overlay assets',async()=>{
   const require=createRequire(import.meta.url),plugin=require('../plugins/withAndroidOverlayShare.cjs');
   const config=plugin({name:'mimo',slug:'mimo',mods:{}});
   const request={platform:'android',projectRoot:process.cwd(),platformProjectRoot:process.cwd()+'/android',introspect:true};
@@ -96,18 +96,27 @@ test('Expo regeneration keeps one dedicated receiver and native assets, preservi
   for(let i=0;i<2;i++)manifest=(await config.mods.android.manifest({...config,modRequest:{...request,modName:'manifest'},modResults:manifest})).modResults;
   const activities=manifest.manifest.application[0].activity;
   assert.equal(activities.filter(item=>item.$['android:name']==='.OverlayShareActivity').length,1);
-  assert.equal(activities.find(item=>item.$['android:name']==='.MainActivity')['intent-filter'].length,1);
+  const main = activities.find(item => item.$['android:name'] === '.MainActivity');
+  assert.deepEqual(main['intent-filter'].map(filter => filter.action[0].$['android:name']), [
+    'android.intent.action.MAIN', 'android.intent.action.SEND', 'android.intent.action.SEND_MULTIPLE',
+  ]);
+  const overlay = activities.find(item => item.$['android:name'] === '.OverlayShareActivity');
+  assert.equal(overlay.$['android:exported'], 'false');
   let gradle={language:'groovy',contents:'android {\n}\n'};
   for(let i=0;i<2;i++)gradle=(await config.mods.android.appBuildGradle({...config,modRequest:{...request,modName:'appBuildGradle'},modResults:gradle})).modResults;
   assert.equal(gradle.contents.split('tasks.register("syncOverlayAssets"').length-1,1);
   assert(gradle.contents.includes('${projectRoot}/assets/fonts'));
 });
-test('the full Expo plugin chain cannot re-add the app-opening share receiver',()=>{
+test('the full Expo plugin chain exposes a single text and image share target',()=>{
   const output=execFileSync(process.execPath,['node_modules/expo/bin/cli','config','--type','introspect','--json'],{
     cwd:process.cwd(),encoding:'utf8',env:{...process.env,EXPO_NO_DOTENV:'1'},windowsHide:true,timeout:30000,maxBuffer:4*1024*1024,
   });
   const manifest=JSON.parse(output)._internal.modResults.android.manifest.manifest;
   const receivers=manifest.application[0].activity.filter(activity=>(activity['intent-filter']||[]).some(filter=>
     (filter.action||[]).some(action=>action.$['android:name']==='android.intent.action.SEND')));
-  assert.deepEqual(receivers.map(activity=>activity.$['android:name']),['.OverlayShareActivity']);
+  assert.deepEqual(receivers.map(activity => activity.$['android:name']), ['.MainActivity']);
+  const filters = receivers[0]['intent-filter'].filter(filter => filter.action[0].$['android:name'].startsWith('android.intent.action.SEND'));
+  assert.deepEqual(filters.map(filter => filter.data.map(item => item.$['android:mimeType'])), [
+    ['text/plain', 'image/*'], ['image/*'],
+  ]);
 });

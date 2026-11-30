@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { Chat, Message, MessageLink, RecentSharedMemory, SharedMemoryRow } from './types.ts';
+import type { Chat, Message, MessageLink, MessagePhoto, RecentSharedMemory, SharedMemoryRow } from './types.ts';
 
 export function createChatService(client: SupabaseClient | null) {
   async function rpc<T>(name: string, args?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
@@ -22,6 +22,8 @@ export function createChatService(client: SupabaseClient | null) {
     read: (roomId: string, seq: number, signal?: AbortSignal) => rpc<void>('read_mimo_chat', { chat_id: roomId, through_seq: seq }, signal),
     sendLink: (roomId: string, body: string, clientId: string, link: MessageLink) =>
       rpc<Message>('send_mimo_link', { chat_id: roomId, message_body: body, dedupe_id: clientId, link_data: link }),
+    sendPhoto: (roomId: string, clientId: string, photo: MessagePhoto) =>
+      rpc<Message>('send_mimo_photo', { chat_id: roomId, dedupe_id: clientId, photo_data: photo }),
     async receivedMemories(signal: AbortSignal): Promise<SharedMemoryRow[]> {
       const memories: SharedMemoryRow[] = [];
       let after = 0;

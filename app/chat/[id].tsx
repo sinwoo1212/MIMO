@@ -10,6 +10,8 @@ import { useChats } from '../../src/chat/ChatProvider';
 import { useRoom } from '../../src/chat/useRoom';
 import { messageDay, messageTime } from '../../src/chat/model';
 import type { Message } from '../../src/chat/types';
+import { ChatPhotoCard } from '../../src/chat/ChatPhotoCard';
+import { PhotoViewer } from '../../src/components/PhotoViewer';
 import { SharedMemoryCard } from '../../src/chat/SharedMemoryCard';
 import { sharedLinkPreview } from '../../src/data/memorySearch';
 import { useMemoryFlow } from '../../src/memory/MemoryFlowProvider';
@@ -21,6 +23,7 @@ function Room({ id, userId }: { id: string; userId: string }) {
   const room = useRoom(id, userId);
   const { select } = useMemoryFlow();
   const [draft, setDraft] = useState('');
+  const [viewedPhoto, setViewedPhoto] = useState<{ uri: string; title: string }>();
   const [atBottom, setAtBottom] = useState(true);
   const list = useRef<FlatList<Message>>(null);
   const validDraft = draft.trim().length > 0 && draft.trim().length <= 4000;
@@ -29,7 +32,8 @@ function Room({ id, userId }: { id: string; userId: string }) {
     const scheduleId = item.schedule_id;
     const mine = item.sender_id === userId;
     const memory = !scheduleId && item.link_share ? sharedLinkPreview(item.link_share) : undefined;
-    const body = memory ? memory.note : item.body;
+    const photo = !scheduleId && !memory ? item.photo_share : undefined;
+    const body = photo?.note ?? (memory ? memory.note : item.body);
     const previous = room.messages[index + 1];
     const dayStart = !previous || new Date(previous.created_at).toDateString() !== new Date(item.created_at).toDateString();
     return <View style={{ gap: 14 }}>
@@ -49,6 +53,8 @@ function Room({ id, userId }: { id: string; userId: string }) {
           </View>
         </View>
       </View>}
+      {photo && <ChatPhotoCard photo={photo} mine={mine} time={messageTime(item.created_at)}
+        onOpen={(uri, title) => setViewedPhoto({ uri, title })} />}
       {memory && <SharedMemoryCard memory={memory} mine={mine} peerName={chat?.peer.name} onPress={() => {
         if (item.shared_memory_id) {
           router.push({ pathname: '/memory', params: { sharedMemoryId: item.shared_memory_id } });
@@ -81,6 +87,7 @@ function Room({ id, userId }: { id: string; userId: string }) {
         </View>)}</View>}
         renderItem={({ item, index }) => renderMessage(item, index)}
       />
+      {viewedPhoto && <PhotoViewer {...viewedPhoto} onClose={() => setViewedPhoto(undefined)} />}
       {!atBottom ? <Touch accessibilityLabel="최근 메시지로 이동" onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })}><AppText style={s.day}>최근 메시지로 이동 ↓</AppText></Touch> : null}
       <View style={s.composer}>
         <TextInput value={draft} onChangeText={setDraft} multiline maxLength={4000} placeholder="메시지를 입력하세요" placeholderTextColor={colors.muted} accessibilityLabel="메시지 입력" style={s.input} />
