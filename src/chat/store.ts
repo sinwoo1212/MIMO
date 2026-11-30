@@ -33,6 +33,11 @@ export function createChatStore(userId: string | null, service: Service) {
     getSnapshot: () => state,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     refresh,
+    remove(roomId: string) {
+      // A list request started before the leave must not restore the old row.
+      ++version; controller?.abort();
+      publish({ chats: state.chats.filter(chat => chat.id !== roomId), refreshing: false });
+    },
     resume() { disposed = false; },
     setActive(value: boolean) {
       if (active === value || disposed || !userId) return;

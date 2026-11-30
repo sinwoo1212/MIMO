@@ -41,6 +41,7 @@ function Routes() {
       <Stack.Screen name="notifications" />
       <Stack.Screen name="kakao-link/[attempt]" />
       <Stack.Screen name="chat/[id]" />
+      <Stack.Screen name="chat/links/[id]" />
       <Stack.Screen name="memory" />
       <Stack.Screen name="schedule/date" />
       <Stack.Screen name="schedule/hours" />

@@ -1,11 +1,32 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Chat, Message, MessageLink, MessagePhoto, RecentSharedMemory, SharedMemoryRow } from './types.ts';
 
+const leaveErrors: Record<string, string> = {
+  PGRST202: '서버에서 채팅방 나가기 함수를 찾지 못했어요. 관리자에게 DB 설정 확인을 요청해주세요. (PGRST202)',
+  '42P01': '채팅방 나가기에 필요한 서버 테이블이 없어요. 관리자에게 DB 업데이트를 요청해주세요. (42P01)',
+  '42703': '채팅방 나가기에 필요한 서버 컬럼이 없어요. 관리자에게 DB 업데이트를 요청해주세요. (42703)',
+  '42883': '채팅방 나가기에 필요한 서버 함수가 없어요. 관리자에게 DB 업데이트를 요청해주세요. (42883)',
+  '42501': '이 채팅방을 나갈 권한이 없어요. 로그인 상태와 채팅방 접근 권한을 확인해주세요. (42501)',
+};
+
+export class ChatLeaveError extends Error {
+  readonly rpc = 'leave_mimo_chat';
+  readonly code: string;
+  constructor(code: string) {
+    super(leaveErrors[code] ?? '채팅방을 나가지 못했어요. 연결을 확인하고 다시 시도해주세요.');
+    this.name = 'ChatLeaveError';
+    this.code = code;
+  }
+}
+
 export function createChatService(client: SupabaseClient | null) {
   async function rpc<T>(name: string, args?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
     if (!client) throw new Error('로그인 후 다시 시도해주세요.');
     const request = client.rpc(name, args);
     const { data, error } = await (signal ? request.abortSignal(signal) : request);
+    // Keep the diagnostic code without displaying raw database details or hints.
+    // Other chat RPCs retain their existing error messages and behavior.
+    if (error && name === 'leave_mimo_chat') throw new ChatLeaveError(error.code);
     if (error) throw new Error(error.code === 'PGRST202' || error.code === '42P01'
       ? '채팅 DB 업데이트가 필요해요. 잠시 후 다시 시도해주세요.'
       : error.code === '42501' ? '이 채팅방에 접근할 수 없어요.' : '채팅을 동기화하지 못했어요. 연결을 확인하고 다시 시도해주세요.');
@@ -13,6 +34,10 @@ export function createChatService(client: SupabaseClient | null) {
   }
   return {
     list: (signal?: AbortSignal) => rpc<Chat[]>('get_mimo_chats', undefined, signal),
+    async leave(roomId: string) {
+      const saved = await rpc<boolean>('leave_mimo_chat', { chat_id: roomId });
+      if (saved !== true) throw new Error('채팅방 나가기를 확인하지 못했어요. 다시 시도해주세요.');
+    },
     messages: (roomId: string, cursor: { before?: number; after?: number } = {}, signal?: AbortSignal) =>
       rpc<Message[]>('get_mimo_messages', { chat_id: roomId, before_seq: cursor.before ?? null, after_seq: cursor.after ?? null }, signal),
     send: (roomId: string, body: string, clientId: string, signal?: AbortSignal) => {

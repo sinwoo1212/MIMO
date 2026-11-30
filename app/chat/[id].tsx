@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
-import { router, useLocalSearchParams } from 'expo-router';
-import { FlatList, KeyboardAvoidingView, Platform, StyleSheet, TextInput, View } from 'react-native';
+import { useCallback, useRef, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { FlatList, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppText, EmptyState, Loading, Touch } from '../../src/components/ui';
@@ -13,18 +13,21 @@ import type { Message } from '../../src/chat/types';
 import { ChatScheduleCard } from '../../src/chat/ChatScheduleCard';
 import { ChatPhotoCard } from '../../src/chat/ChatPhotoCard';
 import { PhotoViewer } from '../../src/components/PhotoViewer';
+import { RoomMenu } from '../../src/chat/RoomMenu';
 import { SharedMemoryCard } from '../../src/chat/SharedMemoryCard';
 import { sharedLinkPreview } from '../../src/data/memorySearch';
 import { useMemoryFlow } from '../../src/memory/MemoryFlowProvider';
 import { colors, fonts } from '../../src/theme';
 
 function Room({ id, userId }: { id: string; userId: string }) {
-  const { chats } = useChats();
+  const { chats, leave } = useChats();
   const chat = chats.find(row => row.id === id);
   const room = useRoom(id, userId);
   const { select } = useMemoryFlow();
   const [draft, setDraft] = useState('');
   const [viewedPhoto, setViewedPhoto] = useState<{ uri: string; title: string }>();
+  const [menu, setMenu] = useState(false);
+  useFocusEffect(useCallback(() => () => setMenu(false), []));
   const [atBottom, setAtBottom] = useState(true);
   const list = useRef<FlatList<Message>>(null);
   const validDraft = draft.trim().length > 0 && draft.trim().length <= 4000;
@@ -70,7 +73,10 @@ function Room({ id, userId }: { id: string; userId: string }) {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={s.header}>
         <Touch accessibilityLabel="채팅 목록으로 돌아가기" onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)/chat')} style={{ marginLeft: -12 }}><Image source={require('../../assets/onboarding/back.svg')} style={{ width: 24, height: 24 }} contentFit="contain" /></Touch>
-        <View style={{ flex: 1, gap: 2 }}><AppText weight="bold" style={{ fontSize: 18, lineHeight: 25.2 }}>{chat?.peer.name ?? '개인 채팅'}</AppText><AppText style={s.name}>친구와 나누는 대화</AppText></View>
+        <View style={s.headerTitle}><AppText numberOfLines={1} weight="bold" style={{ fontSize: 18, lineHeight: 25.2 }}>{chat?.peer.name ?? '개인 채팅'}</AppText><AppText numberOfLines={1} style={s.name}>친구와 나누는 대화</AppText></View>
+        <Touch testID="chat-room-menu" style={s.menuButton} accessibilityLabel="채팅방 메뉴" accessibilityHint="채팅방 설정을 열어요" accessibilityState={{ expanded: menu }} onPress={() => { Keyboard.dismiss(); setMenu(true); }}>
+          <View style={s.dots} accessible={false}>{[0, 1, 2].map(dot => <View key={dot} style={s.dot} />)}</View>
+        </Touch>
       </View>
       {room.error ? <View style={{ paddingHorizontal: 24 }}><AppText accessibilityRole="alert" style={{ color: colors.error }}>{room.error}</AppText><Touch accessibilityLabel="메시지 다시 불러오기" onPress={room.retry}><AppText>다시 불러오기</AppText></Touch></View> : null}
       {!room.ready ? <Loading /> : null}
@@ -94,6 +100,9 @@ function Room({ id, userId }: { id: string; userId: string }) {
         <Touch accessibilityLabel="메시지 보내기" accessibilityState={{ disabled: !validDraft || !room.ready }} disabled={!validDraft || !room.ready} onPress={submit} style={s.send}><AppText style={{ color: colors.surface, fontSize: 23, lineHeight: 28 }}>↑</AppText></Touch>
       </View>
     </KeyboardAvoidingView>
+    {menu && <RoomMenu peer={chat?.peer} onClose={() => setMenu(false)}
+      onLinks={() => router.push({ pathname: '/chat/links/[id]', params: { id } })}
+      onLeave={() => leave(id)} onLeft={() => router.replace('/(tabs)/chat')} />}
   </SafeAreaView>;
 }
 export default function ChatRoomScreen() {
@@ -112,4 +121,8 @@ const s = StyleSheet.create({
   composer: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 12, backgroundColor: colors.surface, flexDirection: 'row', alignItems: 'flex-end', gap: 12 },
   input: { flex: 1, minHeight: 44, maxHeight: 132, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 18, backgroundColor: colors.background, color: colors.text, fontFamily: fonts.regular, fontSize: 14 },
   send: { minWidth: 40, minHeight: 40, width: 40, height: 40, borderRadius: 99, backgroundColor: colors.text, marginBottom: 2 },
+  headerTitle: { flex: 1, minWidth: 0, gap: 2 },
+  menuButton: { width: 44, height: 44, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
+  dots: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  dot: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: colors.text },
 });
