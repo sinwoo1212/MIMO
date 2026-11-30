@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
-import { router, useLocalSearchParams } from 'expo-router';
-import { FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { useCallback, useRef, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { FlatList, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppText, EmptyState, Loading, Touch } from '../../src/components/ui';
@@ -10,18 +10,20 @@ import { useChats } from '../../src/chat/ChatProvider';
 import { useRoom } from '../../src/chat/useRoom';
 import { messageDay, messageTime } from '../../src/chat/model';
 import type { Message } from '../../src/chat/types';
+import { RoomMenu } from '../../src/chat/RoomMenu';
 import { SharedMemoryCard } from '../../src/chat/SharedMemoryCard';
 import { sharedLinkPreview } from '../../src/data/memorySearch';
 import { useMemoryFlow } from '../../src/memory/MemoryFlowProvider';
 import { colors, fonts } from '../../src/theme';
 
 function Room({ id, userId }: { id: string; userId: string }) {
-  const { chats } = useChats();
+  const { chats, leave } = useChats();
   const chat = chats.find(row => row.id === id);
   const room = useRoom(id, userId);
   const { select } = useMemoryFlow();
   const [draft, setDraft] = useState('');
   const [menu, setMenu] = useState(false);
+  useFocusEffect(useCallback(() => () => setMenu(false), []));
   const [atBottom, setAtBottom] = useState(true);
   const list = useRef<FlatList<Message>>(null);
   const validDraft = draft.trim().length > 0 && draft.trim().length <= 4000;
@@ -66,7 +68,7 @@ function Room({ id, userId }: { id: string; userId: string }) {
       <View style={s.header}>
         <Touch accessibilityLabel="채팅 목록으로 돌아가기" onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)/chat')} style={{ marginLeft: -12 }}><Image source={require('../../assets/onboarding/back.svg')} style={{ width: 24, height: 24 }} contentFit="contain" /></Touch>
         <View style={s.headerTitle}><AppText numberOfLines={1} weight="bold" style={{ fontSize: 18, lineHeight: 25.2 }}>{chat?.peer.name ?? '개인 채팅'}</AppText><AppText numberOfLines={1} style={s.name}>친구와 나누는 대화</AppText></View>
-        <Touch testID="chat-room-menu" style={s.menuButton} accessibilityLabel="채팅방 메뉴" accessibilityHint="공유한 링크 모아보기를 열어요" accessibilityState={{ expanded: menu }} onPress={() => { Keyboard.dismiss(); setMenu(true); }}>
+        <Touch testID="chat-room-menu" style={s.menuButton} accessibilityLabel="채팅방 메뉴" accessibilityHint="채팅방 설정을 열어요" accessibilityState={{ expanded: menu }} onPress={() => { Keyboard.dismiss(); setMenu(true); }}>
           <View style={s.dots} accessible={false}>{[0, 1, 2].map(dot => <View key={dot} style={s.dot} />)}</View>
         </Touch>
       </View>
@@ -91,18 +93,9 @@ function Room({ id, userId }: { id: string; userId: string }) {
         <Touch accessibilityLabel="메시지 보내기" accessibilityState={{ disabled: !validDraft || !room.ready }} disabled={!validDraft || !room.ready} onPress={submit} style={s.send}><AppText style={{ color: colors.surface, fontSize: 23, lineHeight: 28 }}>↑</AppText></Touch>
       </View>
     </KeyboardAvoidingView>
-    <Modal visible={menu} transparent animationType="fade" onRequestClose={() => setMenu(false)}>
-      <SafeAreaView style={s.menuOverlay}>
-        <Pressable accessibilityRole="button" accessibilityLabel="채팅방 메뉴 닫기" style={StyleSheet.absoluteFill} onPress={() => setMenu(false)} />
-        <View accessibilityViewIsModal style={s.menu}>
-          <Touch accessibilityLabel="공유한 링크 모아보기" onPress={() => {
-            setMenu(false);
-            router.push({ pathname: '/chat/links/[id]', params: { id } });
-          }}><AppText weight="semibold">공유한 링크 모아보기</AppText></Touch>
-          <Touch onPress={() => setMenu(false)}><AppText style={s.name}>닫기</AppText></Touch>
-        </View>
-      </SafeAreaView>
-    </Modal>
+    {menu && <RoomMenu peer={chat?.peer} onClose={() => setMenu(false)}
+      onLinks={() => router.push({ pathname: '/chat/links/[id]', params: { id } })}
+      onLeave={() => leave(id)} onLeft={() => router.replace('/(tabs)/chat')} />}
   </SafeAreaView>;
 }
 export default function ChatRoomScreen() {
@@ -125,6 +118,4 @@ const s = StyleSheet.create({
   menuButton: { width: 44, height: 44, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
   dots: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   dot: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: colors.text },
-  menuOverlay: { flex: 1, justifyContent: 'flex-start', alignItems: 'flex-end', backgroundColor: 'rgba(0,0,0,0.25)' },
-  menu: { marginTop: 56, marginRight: 24, borderRadius: 20, padding: 16, gap: 6, backgroundColor: colors.surface },
 });
