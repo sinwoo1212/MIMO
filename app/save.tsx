@@ -48,7 +48,7 @@ import { colors, fonts } from "../src/theme";
 const closeIcon = require("../assets/figma/save-close.svg");
 const selectedIcon = require("../assets/figma/share-selected.svg");
 type Preview = { url: string; source: string; metadata?: LinkMetadata };
-type Step = "input" | "friends" | "compose";
+type Step = "input" | "friends" | "compose" | "selfSave";
 type Operation = "preview" | "save" | "send" | "share" | "pick";
 type Kind = "link" | "photo";
 
@@ -155,6 +155,7 @@ function SaveDraft({
   const social = useFriends();
   const chat = useChats();
   const [step, setStep] = useState<Step>(initialUrl && (copiedLinkIntent || existingMemory) ? "friends" : "input");
+  const selfSaveOrigin = useRef<"input" | "friends" | "compose">("input");
   const [kind, setKind] = useState<Kind>(initialPhoto || photoError ? "photo" : "link");
   const [photo, setPhoto] = useState(initialPhoto);
   const [photoPreview, setPhotoPreview] = useState(!!initialPhoto);
@@ -250,13 +251,20 @@ function SaveDraft({
     });
     const back = BackHandler.addEventListener(
       "hardwareBackPress",
-      () => locked.current,
+      () => {
+        if (locked.current) return true;
+        if (step !== "selfSave") return false;
+        Keyboard.dismiss();
+        setError("");
+        setStep(selfSaveOrigin.current);
+        return true;
+      },
     );
     return () => {
       stop();
       back.remove();
     };
-  }, [navigation]);
+  }, [navigation, step]);
 
   function close() {
     if (locked.current) return;
@@ -369,14 +377,14 @@ function SaveDraft({
     });
   }
   function saveOnly() {
-    if (!preview) return;
+    if (!preview || !tag) return;
     void run("save", async () => {
       await app.saveLink(
         preview.url,
         title,
         await metadataFor(preview),
         note,
-        copiedLinkIntent ? tag : undefined,
+        tag,
       );
       locked.current = false;
       close();
@@ -400,6 +408,10 @@ function SaveDraft({
       if (next === "compose") composed.current = true;
       setStep(next);
     }
+  }
+  function openSelfSave(origin: "input" | "friends" | "compose") {
+    selfSaveOrigin.current = origin;
+    changeStep("selfSave");
   }
   const label = recipientLabel(selectedFriend?.name);
 
@@ -428,12 +440,12 @@ function SaveDraft({
       >
         <View style={s.header}>
           <AppText accessibilityRole="header" weight="bold" style={s.title}>
-            {step === "input" ? (kind === "photo" ? "사진 저장" : "링크 저장") : "친구에게 보내기"}
+            {step === "selfSave" ? "나에게 링크 저장" : step === "input" ? (kind === "photo" ? "사진 저장" : "링크 저장") : "친구에게 보내기"}
           </AppText>
           <Touch
             accessibilityLabel="닫기"
             disabled={busy}
-            onPress={close}
+            onPress={() => step === "selfSave" ? changeStep(selfSaveOrigin.current) : close()}
             style={s.close}
           >
             <Image source={closeIcon} style={s.closeIcon} accessible={false} />
@@ -591,11 +603,16 @@ function SaveDraft({
                   카카오톡 친구에게 공유
                 </AppText>
               </Touch>}
+              {copiedLinkIntent && kind === "link" && preview && (
+                <Touch disabled={busy} onPress={() => openSelfSave("friends")}>
+                  <AppText weight="semibold">나에게 링크 저장</AppText>
+                </Touch>
+              )}
             </>
           )}
-          {step === "compose" && (
+          {(step === "compose" || step === "selfSave") && (
             <>
-              <Touch
+              {step === "compose" && <Touch
                 accessibilityLabel={
                   selectedFriend ? "친구 다시 선택" : "보낼 친구 선택"
                 }
@@ -627,7 +644,7 @@ function SaveDraft({
                 ) : (
                   <AppText weight="semibold">보낼 친구 선택</AppText>
                 )}
-              </Touch>
+              </Touch>}
               {kind === "photo" && (
                 <>
                   <View style={s.section}>
@@ -734,10 +751,10 @@ function SaveDraft({
                   </AppText>
                 </View>
               </View>
-              {kind === "link" && copiedLinkIntent && preview && (
-                <Touch disabled={busy} onPress={saveOnly}>
+              {step === "compose" && kind === "link" && copiedLinkIntent && preview && (
+                <Touch disabled={busy} onPress={() => openSelfSave("compose")}>
                   <AppText weight="semibold">
-                    {operation === "save" ? "저장 중…" : "나에게 링크 저장"}
+                    나에게 링크 저장
                   </AppText>
                 </Touch>
               )}
@@ -771,12 +788,12 @@ function SaveDraft({
             }} />
         )}
         {step === "input" && kind === "link" && preview && (
-          <Touch disabled={busy} onPress={saveOnly} style={s.secondary}>
-            <AppText weight="semibold">
-              {operation === "save" ? "저장 중…" : "나에게 링크 저장"}
-            </AppText>
+          <Touch disabled={busy} onPress={() => openSelfSave("input")} style={s.secondary}>
+            <AppText weight="semibold">나에게 링크 저장</AppText>
           </Touch>
         )}
+        {step === "selfSave" && <Primary label={operation === "save" ? "저장 중…" : "저장하기"}
+          disabled={busy || !tag || !preview} onPress={saveOnly} />}
         {step === "compose" && <Primary label={operation === "send" ? "보내는 중…" : label}
           disabled={busy || !tag || !selectedFriend || !hasContent} onPress={send} />}
       </View>
