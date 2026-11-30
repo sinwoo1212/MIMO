@@ -4,7 +4,7 @@ import type { Memory } from '../data/memorySearch';
 import type { FriendProfile } from '../friends/types';
 import { toggleHour } from './scheduleModel';
 
-export type MemorySelection = { memory: Memory; peer?: FriendProfile; roomId?: string };
+export type MemorySelection = { memory: Memory; peer?: FriendProfile; roomId?: string; previousScheduleId?: string; scheduleTimeZone?: string };
 type Draft = { selection: MemorySelection; date?: string; hoursByDay: Record<string, number[]> };
 type Flow = {
   selection?: MemorySelection;

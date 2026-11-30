@@ -14,6 +14,8 @@ import { copyText } from '../src/friends/clipboard';
 import { Avatar } from '../src/friends/components';
 import { useMemoryFlow, type MemorySelection } from '../src/memory/MemoryFlowProvider';
 import { ActionButton, MemoryPhoto, MemoryScreen, scheduleColors } from '../src/memory/components';
+import { dateLabel, koreanProposalLabel, proposalLabel, proposalStarts, schedulePhase } from '../src/memory/scheduleModel';
+import { useMemorySchedules } from '../src/memory/useSchedule';
 import { colors, fonts } from '../src/theme';
 
 type Entry = { comments: string[]; visit?: string };
@@ -65,6 +67,16 @@ function SharedMemoryDetail({ id, userId }: { id: string; userId: string }) {
 
 function MemoryDetail({ selection, storageKey }: { selection: MemorySelection; storageKey: string }) {
   const { memory, peer } = selection;
+  const { session } = useAuth();
+  const { chats } = useChats();
+  const { schedules, error: scheduleError, retry: retrySchedule } = useMemorySchedules(
+    memory.sharedMemoryId, selection.roomId ?? memory.roomId, memory.id);
+  const [selectedSchedule, setSelectedSchedule] = useState<string>();
+  const schedule = schedules?.find(item => item.id === selectedSchedule) ?? schedules?.[0];
+  const phase = schedule && schedulePhase(schedule, session?.userId ?? '');
+  const recommendation = phase === 'recommend' && schedule
+    ? proposalStarts(schedule.organizer_hours, schedule.guest_hours ?? [])[0] : undefined;
+  const confirmed = phase === 'confirmed';
   const { data } = useApp();
   const { begin, select } = useMemoryFlow();
   const insets = useSafeAreaInsets();
@@ -110,6 +122,11 @@ function MemoryDetail({ selection, storageKey }: { selection: MemorySelection; s
   }
 
   const openOriginal = () => openExternalLink(memory.url, data.settings.confirmExternalLinks);
+  const primaryActions = <View style={[s.actions, confirmed && s.fixedActions]}>
+    <ActionButton title="원본 콘텐츠 열기  ↗" onPress={openOriginal} />
+    <ActionButton title="친구에게 다시 공유하기" secondary
+      onPress={() => { select(selection); router.push({ pathname: '/save', params: { memoryShare: '1' } }); }} />
+  </View>;
   const editorTitle = editor === 'visit' ? '추억 남기기' : '댓글 남기기';
   return <MemoryScreen title="기억 상세" action={<Touch accessibilityLabel="기억 더보기" onPress={() => setMenu(true)}>
     <AppText style={s.more}>···</AppText>
@@ -119,7 +136,7 @@ function MemoryDetail({ selection, storageKey }: { selection: MemorySelection; s
       <View style={s.titleGroup}>
         <View style={s.sourceRow}>
           <AppText style={[s.small, { flex: 1 }]} numberOfLines={1}>{memory.source}</AppText>
-          <AppText style={s.badge}>{memory.direction ? '공유함' : '저장함'}</AppText>
+          <AppText style={[s.badge, confirmed && s.confirmedBadge]}>{confirmed ? '가기로 함' : memory.direction ? '공유함' : '저장함'}</AppText>
         </View>
         <AppText accessibilityRole="header" weight="bold" style={s.title}>{memory.title}</AppText>
       </View>
@@ -136,9 +153,53 @@ function MemoryDetail({ selection, storageKey }: { selection: MemorySelection; s
         </View>
       </View>
       <View style={[s.panel, s.appointment]}>
+        {confirmed && <AppText weight="semibold" style={s.confirmedLabel}>일정 확정</AppText>}
         <AppText weight="bold" style={s.panelTitle}>우리의 다음 약속</AppText>
-        <AppText style={s.small}>{peer ? peer.name + '님과 가능한 시간을 맞춰 약속을 정해보세요.' : '친구와 가능한 시간을 맞춰 약속을 정해보세요.'}</AppText>
-        <ActionButton title="날짜 정하기" calendarIcon onPress={() => { begin(selection); router.push('/schedule/date'); }} />
+        {schedule ? <>
+          <AppText weight="semibold" style={s.appointmentDate}>{dateLabel(schedule.visit_date)}</AppText>
+          {schedule.time_zone !== Intl.DateTimeFormat().resolvedOptions().timeZone &&
+            <AppText style={s.small}>{schedule.time_zone} 기준</AppText>}
+          {confirmed && schedule.proposed_start != null ? <>
+            <AppText weight="bold" style={s.appointmentTime}>{koreanProposalLabel(schedule.proposed_start)}</AppText>
+            <ActionButton title="일정 변경" onPress={() => {
+              const linkedPeer = chats.find(chat => chat.id === schedule.room_id)?.peer ?? peer;
+              begin({ ...selection, peer: linkedPeer, roomId: schedule.room_id, previousScheduleId: schedule.id,
+                scheduleTimeZone: schedule.time_zone,
+                memory: { ...memory, sharedMemoryId: schedule.shared_memory_id ?? memory.sharedMemoryId } }, schedule.visit_date);
+              router.push('/schedule/date');
+            }} />
+          </> : <>
+            <AppText style={s.small}>{recommendation != null ? "추천 시간 " + proposalLabel(recommendation) : schedule.proposed_start != null ? proposalLabel(schedule.proposed_start) :
+              phase === "respond" ? "가능한 시간을 골라주세요." :
+                phase === "waiting" ? "상대의 가능 시간을 기다리고 있어요." : "공통 가능 시간 없음"}</AppText>
+            <ActionButton title={phase === "respond" ? "가능 시간 고르기" :
+              phase === "waiting" ? "공유한 시간 보기" : phase === "noOverlap" ? "가능 시간 다시 고르기" :
+                phase === "accept" ? "제안 확인" : phase === "proposed" ? "수락 대기 · 제안 보기" : "공통 시간 확인"}
+              onPress={() => phase === "respond" || phase === "noOverlap"
+                ? router.push({ pathname: '/schedule/hours', params: { proposal: schedule.id } })
+                : router.push({ pathname: '/schedule/[id]', params: { id: schedule.id } })} />
+          </>}
+        </> : scheduleError ? <ActionButton title="일정 다시 불러오기" secondary onPress={retrySchedule} />
+          : !schedules ? <Loading /> : <>
+            <AppText style={s.small}>{peer ? peer.name + '님과 가능한 시간을 모아 약속을 잡아보세요.' : '친구와 가능한 시간을 모아 약속을 잡아보세요.'}</AppText>
+            <ActionButton title="날짜 정하기" calendarIcon onPress={() => { begin(selection); router.push('/schedule/date'); }} />
+          </>}
+        {!!schedules && schedules.length > 1 && <View accessibilityRole="radiogroup" style={s.scheduleList}>
+          <AppText weight="semibold">연결된 일정</AppText>
+          {schedules.map(item => {
+            const name = chats.find(chat => chat.id === item.room_id)?.peer.name ?? peer?.name;
+            const selected = item.id === schedule?.id;
+            return <Touch key={item.id} accessibilityRole="radio" accessibilityState={{ checked: selected }}
+              style={[s.scheduleOption, selected && s.selectedSchedule]} onPress={() => setSelectedSchedule(item.id)}>
+              <AppText weight={selected ? "semibold" : "regular"}>
+                {dateLabel(item.visit_date)}{name ? " · " + name : ""}
+              </AppText>
+              <AppText style={s.small}>{item.confirmed_at ? "일정 확정" : "일정 조율 중"}
+                {item.proposed_start != null ? " · " + proposalLabel(item.proposed_start) : ""}
+              </AppText>
+            </Touch>;
+          })}
+        </View>}
         <ActionButton title={entry?.visit === undefined ? '다녀왔어요 · 추억 남기기' : '다녀왔어요 · 추억 수정하기'}
           secondary disabled={!entry} onPress={() => openEditor('visit')} style={s.visitAction} />
         {!!entry?.visit && <AppText style={s.small}>{entry.visit}</AppText>}
@@ -155,12 +216,9 @@ function MemoryDetail({ selection, storageKey }: { selection: MemorySelection; s
           {!entry && <ActionButton title="다시 불러오기" secondary onPress={() => setLoadAttempt(value => value + 1)} />}</>}
       </View>
       {!!status && <AppText accessibilityLiveRegion="polite" style={s.small}>{status}</AppText>}
-      <View style={s.actions}>
-        <ActionButton title="원본 콘텐츠 열기 ↗" onPress={openOriginal} />
-        <ActionButton title="친구에게 다시 공유하기" secondary
-          onPress={() => { select(selection); router.push({ pathname: '/save', params: { memoryShare: '1' } }); }} />
-      </View>
+      {!confirmed && primaryActions}
     </ScrollView>
+    {confirmed && primaryActions}
     <Modal visible={menu || !!editor} transparent animationType="fade"
       onRequestClose={() => { if (!busy) { setMenu(false); setEditor(undefined); setError(''); } }}>
       <KeyboardAvoidingView style={s.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -194,6 +252,7 @@ const s = StyleSheet.create({
   titleGroup: { gap: 8 },
   sourceRow: { minHeight: 23, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   badge: { fontSize: 11, lineHeight: 17, color: scheduleColors.caption, paddingHorizontal: 8 },
+  confirmedBadge: { backgroundColor: "#EFF8DF", borderRadius: 8, color: "#355719", paddingVertical: 3 },
   title: { fontSize: 25, lineHeight: 35 },
   profileRow: { minHeight: 75, flexDirection: 'row', alignItems: 'center', gap: 10 },
   profile: { width: 52, alignItems: 'center', gap: 4 },
@@ -202,11 +261,18 @@ const s = StyleSheet.create({
   small: { fontSize: 12, lineHeight: 18, color: scheduleColors.caption },
   panel: { borderRadius: 24, backgroundColor: colors.surface, padding: 16, gap: 10 },
   appointment: { gap: 12 },
+  confirmedLabel: { fontSize: 12, lineHeight: 17 },
+  appointmentDate: { fontSize: 18, lineHeight: 25 },
+  appointmentTime: { fontSize: 22, lineHeight: 30 },
+  scheduleList: { gap: 6, marginTop: 4 },
+  scheduleOption: { alignItems: "flex-start", padding: 8, borderRadius: 10 },
+  selectedSchedule: { backgroundColor: scheduleColors.background },
   panelTitle: { fontSize: 16, lineHeight: 22 },
   visitAction: { minHeight: 48, paddingVertical: 8 },
   comment: { minHeight: 18, alignSelf: 'flex-start', alignItems: 'flex-start' },
   commentLabel: { fontSize: 13, lineHeight: 18 },
   actions: { gap: 10, paddingTop: 12 },
+  fixedActions: { paddingHorizontal: 24, paddingBottom: 12, backgroundColor: colors.background },
   overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.36)' },
   sheet: { backgroundColor: colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, gap: 10 },
   input: { minHeight: 100, borderRadius: 16, backgroundColor: scheduleColors.background, padding: 14, color: colors.text, fontFamily: fonts.regular, textAlignVertical: 'top' },

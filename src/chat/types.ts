@@ -15,6 +15,8 @@ export type Message = {
   link_share?: MessageLink | null;
   shared_memory_id?: string | null;
   schedule_id?: string | null;
+  schedule_proposal_version?: number | null;
+  schedule_proposal_start?: number | null;
 };
 export type SharedMemoryRow = {
   id: string; room_id: string; sender_id: string; first_message_seq: number; link_data: MessageLink; created_at: string;

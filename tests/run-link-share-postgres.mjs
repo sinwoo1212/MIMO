@@ -43,6 +43,12 @@ try {
   for (let i = 0; i < 2; i++) sql(readFileSync(join(root, 'supabase/migrations/202611300001_photo_share.sql'), 'utf8'));
   sql("set mimo.test_skip_rls='on';\n" + readFileSync(join(root, 'supabase/tests/photo_share.sql'), 'utf8'));
   console.log('PASS: photo migration/rerun, immutable upload path, retry identity, required tag, recipient history and Storage authorization helper.');
+  for (let i = 0; i < 2; i++) sql(readFileSync(join(root, 'supabase/migrations/202611300002_schedule_confirmation.sql'), 'utf8'));
+  sql(readFileSync(join(root, 'supabase/tests/schedule_confirmation.sql'), 'utf8'));
+  console.log('PASS: schedule proposal, invalidation, acceptance, retry and chat authorization.');
+  for (let i = 0; i < 2; i++) sql(readFileSync(join(root, 'supabase/migrations/202611300003_schedule_memory_messages.sql'), 'utf8'));
+  sql(readFileSync(join(root, 'supabase/tests/schedule_memory_messages.sql'), 'utf8'));
+  console.log('PASS: proposal messages, latest chat preview, room-scoped memory linkage, confirmation and rescheduling.');
   console.log('LIMIT: stand-alone PostgreSQL bypasses RLS; RLS, concurrent transactions, remote Supabase and Realtime/device lifecycle are not exercised.');
 } finally {
   const target = resolve(cluster);
