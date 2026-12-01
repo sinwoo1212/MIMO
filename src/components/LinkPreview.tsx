@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import type { SavedLink } from '../data/model';
 import { colors } from '../theme';
 import { AppText } from './ui';
+import { MemoryPhoto } from '../memory/components';
 
 type Preview = Pick<SavedLink, 'title' | 'url' | 'source' | 'thumbnailUrl' | 'note'> & { createdAt?: string };
 
@@ -17,10 +18,10 @@ function Thumbnail({ url }: { url: string }) {
 
 export function LinkPreview({ title, url, source, thumbnailUrl, createdAt, note }: Preview) {
   return <View style={previewStyles.content}>
-    {thumbnailUrl && <Thumbnail key={thumbnailUrl} url={thumbnailUrl} />}
+    {thumbnailUrl?.startsWith('mimo-image:') ? <MemoryPhoto url={thumbnailUrl} style={previewStyles.image} /> : thumbnailUrl && <Thumbnail key={thumbnailUrl} url={thumbnailUrl} />}
     <AppText weight="medium" numberOfLines={1} style={previewStyles.caption}>{source}</AppText>
     <AppText weight="semibold" numberOfLines={2} style={previewStyles.title}>{title}</AppText>
-    <AppText numberOfLines={2} style={previewStyles.caption}>{url}</AppText>
+    {!thumbnailUrl?.startsWith('mimo-image:') && <AppText numberOfLines={2} style={previewStyles.caption}>{url}</AppText>}
     {note ? <AppText>{note}</AppText> : null}
     {createdAt && <AppText style={previewStyles.caption}>{savedTime.format(new Date(createdAt))} 저장</AppText>}
   </View>;
