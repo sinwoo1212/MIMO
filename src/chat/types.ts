@@ -1,7 +1,8 @@
 import type { FriendProfile } from '../friends/types';
+import type { Screenshot } from '../data/screenshot';
 import type { ShareTag } from '../data/linkTags';
 
-export type MessageLink = { url: string; title: string; note: string; tags: ShareTag[]; thumbnailUrl?: string };
+export type MessageLink = { url: string; title: string; note: string; tags: ShareTag[]; thumbnailUrl?: string; screenshot?: Screenshot };
 
 export type MessagePhoto = { path: string; title: string; note: string; tags: ShareTag[] };
 

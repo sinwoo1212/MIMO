@@ -1,3 +1,4 @@
+import { failure, trace } from './mediaDiagnostics';
 import { supabase } from '../auth/supabaseClient';
 import { newClientId } from '../chat/model';
 import type { MessagePhoto } from '../chat/types';
@@ -22,14 +23,17 @@ export function createPhotoSender(
     const path = `${user.id}/${attempt.clientId}`;
     if (!attempt.uploaded) {
       const bucket = supabase.storage.from(photoBucket);
+      trace("photo.upload");
       const { error } = await bucket.upload(path, await photoBytes(photo), {
         contentType: photo.mime, upsert: false,
       });
       if (error) {
         // A lost response may mean the immutable object already exists.
+        const problem = failure("photo.upload", error);
         const confirmation = await bucket.createSignedUrl(path, 60);
-        if (confirmation.error) throw new Error('사진을 올리지 못했어요. 연결을 확인하고 다시 시도해 주세요.');
+        if (confirmation.error) throw problem;
       }
+      trace("photo.upload.ok");
       attempt.uploaded = true;
     }
     await send(roomId, attempt.clientId, { ...detail, path });

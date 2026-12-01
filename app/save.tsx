@@ -49,6 +49,9 @@ import { MemoryPhoto } from "../src/memory/components";
 import { useMemoryFlow } from "../src/memory/MemoryFlowProvider";
 import { colors, fonts } from "../src/theme";
 
+import { ScreenshotDraft } from "../src/memory/ScreenshotDraft";
+import { stageIncomingPhoto } from "../src/data/sharePhoto";
+
 const closeIcon = require("../assets/figma/save-close.svg");
 const selectedIcon = require("../assets/figma/share-selected.svg");
 type Preview = { url: string; source: string; metadata?: LinkMetadata };
@@ -109,6 +112,7 @@ export default function SaveScreen() {
         : shareError === "no-copied-link"
           ? "복사한 웹 링크가 없어요. 링크를 다시 복사해 주세요."
           : "";
+  if (memory?.screenshot) return <ScreenshotDraft initial={memory.screenshot} />;
   return (
     <SaveDraft
       key={
@@ -223,6 +227,7 @@ function SaveDraft({
   const hasContent = kind === "photo" ? !!photo : !!preview;
   const validLink = !!parseSharedLink([{ shareType: "text", value: url }]);
 
+  const screenshotTransfer = useRef(false);
   const photoCleanup = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
     clearTimeout(photoCleanup.current);
@@ -493,6 +498,14 @@ function SaveDraft({
             <PhotoAttachment key={photo.uri} photo={photo} busy={busy} onOpen={showPhoto} onChange={selectPhoto}
               onRemove={() => updatePhoto()} onReadError={() => { if (localPhoto.current?.uri === photo.uri) unreadablePhoto(); }} preview={photoPreview} />
           ) : <PhotoPicker busy={busy} onPress={selectPhoto} />)}
+          {kind === "photo" && photo && <Touch disabled={busy} onPress={() => {
+            if (locked.current || screenshotTransfer.current) return;
+            screenshotTransfer.current = true;
+            const id = `screenshot-${newClientId()}`;
+            stageIncomingPhoto(id, photo);
+            localPhoto.current = undefined;
+            router.replace({ pathname: "/screenshot", params: { photoRequest: id } });
+          }}><AppText weight="semibold">AI로 분석하고 기억에 저장</AppText></Touch>}
           {step === "input" && kind === "link" && (
             <>
               <View style={s.urlField}>

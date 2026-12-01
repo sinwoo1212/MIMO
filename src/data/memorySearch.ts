@@ -1,3 +1,4 @@
+import { validScreenshot, screenshotMemory, screenshotUrl, screenshotMatches } from './screenshot.ts';
 import type { Message, MessageLink, SharedMemoryRow } from '../chat/types.ts';
 import { isNaverFallbackTitle, linkSource, previewThumbnail } from './linkMetadata.ts';
 import { normalizeUrl, type SavedLink } from './model.ts';
@@ -7,6 +8,10 @@ export type Memory = SavedLink & { direction?: 'sent' | 'received'; sharedMemory
 
 export function sharedLinkPreview(link: MessageLink) {
   try {
+    if (link.screenshot !== undefined) {
+      if (!validScreenshot(link.screenshot) || link.url !== screenshotUrl(link.screenshot.path)) return undefined;
+      return { ...link, ...screenshotMemory(link.screenshot, '', ''), tags: link.tags };
+    }
     const url = normalizeUrl(link.url);
     return { ...link, url, source: linkSource(new URL(url)), thumbnailUrl: previewThumbnail(link.thumbnailUrl) };
   } catch {
@@ -46,6 +51,10 @@ export function sharedMemories(
       }, userId);
       return memory ? [memory] : [];
     }
+    if (message.link_share?.screenshot) {
+      const preview = sharedLinkPreview(message.link_share);
+      return preview ? [{ ...preview, id: `${message.seq}:0`, createdAt: message.created_at, direction: message.sender_id === userId ? 'sent' as const : 'received' as const }] : [];
+    }
     const links = [...webLinks(message.body)];
     if (links.length === 0) return [];
 
@@ -78,7 +87,8 @@ export function sharedMemories(
 
 export function searchMemories(memories: readonly Memory[], query: string): Memory[] {
   const keywords = query.toLocaleLowerCase().trim().split(/\s+/u).filter(Boolean);
-  return memories.filter(({ title, source, url, note, tags }) => {
+  return memories.filter(({ title, source, url, note, tags, screenshot }) => {
+    if (screenshot) return screenshotMatches(screenshot, query, [title, source, note, ...(tags ?? [])].join(' '));
     const searchable = [title, source, url, note, ...(tags ?? [])].join(' ').toLocaleLowerCase();
     return keywords.every(keyword => searchable.includes(keyword));
   });

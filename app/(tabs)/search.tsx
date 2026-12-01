@@ -105,6 +105,7 @@ function AccountSearch({ userId }: { userId: string }) {
       contentContainerStyle={s.content}
       keyboardShouldPersistTaps="handled"
       ListHeaderComponent={<>
+        <Button title="스크린샷 저장하기" secondary onPress={() => router.push("/screenshot")} />
         <View style={s.search}>
           <Icon name="search" />
           <TextInput accessibilityLabel="기억 검색어" placeholder="기억을 검색해 보세요" placeholderTextColor={secondaryText}

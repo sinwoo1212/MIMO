@@ -124,7 +124,8 @@ function MemoryDetail({ selection, storageKey }: { selection: MemorySelection; s
     finally { saving.current = false; setBusy(false); }
   }
 
-  const openOriginal = () => openExternalLink(memory.url, data.settings.confirmExternalLinks);
+  const [original, setOriginal] = useState(false);
+  const openOriginal = () => memory.screenshot ? setOriginal(true) : openExternalLink(memory.url, data.settings.confirmExternalLinks);
   const primaryActions = <View style={[s.actions, confirmed && s.fixedActions]}>
     <ActionButton title="원본 콘텐츠 열기  ↗" onPress={openOriginal} />
     <ActionButton title="친구에게 다시 공유하기" secondary
@@ -233,6 +234,9 @@ function MemoryDetail({ selection, storageKey }: { selection: MemorySelection; s
       {!confirmed && primaryActions}
     </ScrollView>
     {confirmed && primaryActions}
+    <Modal visible={original} onRequestClose={() => setOriginal(false)}>
+      <MemoryScreen title="스크린샷 원본" onBack={() => setOriginal(false)}><ScrollView contentContainerStyle={{ flexGrow: 1 }}><MemoryPhoto url={memory.thumbnailUrl} contain style={{ flex: 1, minHeight: 600 }} /></ScrollView></MemoryScreen>
+    </Modal>
     <Modal visible={menu || !!editor} transparent animationType="fade"
       onRequestClose={() => { if (!busy) { setMenu(false); setEditor(undefined); setError(''); } }}>
       <KeyboardAvoidingView style={s.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -240,7 +244,7 @@ function MemoryDetail({ selection, storageKey }: { selection: MemorySelection; s
         <View accessibilityViewIsModal style={[s.sheet, { paddingBottom: Math.max(24, insets.bottom) }]}>
           {menu ? <>
             <AppText weight="bold" style={s.panelTitle}>기억 더보기</AppText>
-            <ActionButton secondary title="링크 복사" onPress={() => {
+            <ActionButton secondary disabled={!!memory.screenshot} title="링크 복사" onPress={() => {
               setMenu(false);
               void copyText(memory.url).then(() => setStatus('링크를 복사했어요.')).catch(() => setStatus('링크를 복사하지 못했어요.'));
             }} />

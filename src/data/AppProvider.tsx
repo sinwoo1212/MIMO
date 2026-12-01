@@ -7,6 +7,7 @@ import { useChats } from '../chat/ChatProvider';
 import { chatTitle } from '../chat/model';
 import type { LinkMetadata } from './linkMetadata';
 import { mergeSharedLink, type ShareDraft } from './linkShare';
+import { screenshotMemory, type Screenshot } from './screenshot';
 import type { ShareTag } from './linkTags';
 
 type Context = {
@@ -14,6 +15,7 @@ type Context = {
   friends: Friend[]; conversations: Conversation[]; notices: Notice[];
   saveLink(url: string, title: string, metadata?: LinkMetadata, note?: string, tag?: ShareTag): Promise<void>;
   saveSharedLink(draft: ShareDraft & { tag: ShareTag }): Promise<void>;
+  saveScreenshot(screenshot: Screenshot, tag?: ShareTag): Promise<void>;
   setName(name: string): Promise<void>;
   setConfirmExternalLinks(value: boolean): Promise<void>;
 };
@@ -59,6 +61,13 @@ export function AppProvider({ children }: PropsWithChildren) {
         }
         const link = createLink(url, title, current.links, `${Date.now()}-${Math.random().toString(36).slice(2)}`, new Date().toISOString(), metadata, note);
         return { ...current, links: [{ ...link, tags: [tag] }, ...current.links] };
+      }));
+    },
+    async saveScreenshot(screenshot, tag) {
+      const memory = { ...screenshotMemory(screenshot, screenshot.path, new Date().toISOString()), ...(tag ? { tags: [tag] } : {}) };
+      setData(await repository.update(current => {
+        const old = current.links.find(link => link.url === memory.url);
+        return { ...current, links: old ? current.links.map(link => link === old ? { ...old, ...memory, id: old.id, createdAt: old.createdAt } : link) : [memory, ...current.links] };
       }));
     },
     async setName(name) {

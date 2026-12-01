@@ -1,9 +1,10 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { useState, type PropsWithChildren, type ReactNode } from 'react';
+import { useEffect, useState, type PropsWithChildren, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppText, Touch } from '../components/ui';
+import { screenshotImageUrl } from '../data/screenshotService';
 import { colors } from '../theme';
 import type { ScheduleMemory } from './scheduleService';
 
@@ -40,11 +41,21 @@ export function Chevron({ next = false }: { next?: boolean }) {
   return <Image source={backIcon} accessible={false} style={[s.chevron, next && s.next]} contentFit="contain" />;
 }
 
-export function MemoryPhoto({ url, style }: { url?: string; style?: StyleProp<ViewStyle> }) {
+export function MemoryPhoto({ url, style, contain = false }: { url?: string; style?: StyleProp<ViewStyle>; contain?: boolean }) {
   const [failed, setFailed] = useState<string>();
+  const [resolved, setResolved] = useState<{ key: string; url: string }>();
+  useEffect(() => {
+    if (!url?.startsWith('mimo-image:')) return;
+    let active = true;
+    const load = () => { void screenshotImageUrl(url.slice(11)).then(value => { if (active) { setResolved({ key: url, url: value }); setFailed(undefined); } }).catch(() => { if (active) setFailed(url); }); };
+    load();
+    const refresh = setInterval(load, 240000);
+    return () => { active = false; clearInterval(refresh); };
+  }, [url]);
+  const source = url?.startsWith('mimo-image:') ? resolved?.key === url ? resolved.url : undefined : url;
   return <View style={[s.photo, style]}>
-    {url && url !== failed
-      ? <Image source={url} style={StyleSheet.absoluteFill} contentFit="cover" accessible={false} onError={() => setFailed(url)} />
+    {source && url !== failed
+      ? <Image source={source} style={StyleSheet.absoluteFill} contentFit={contain ? "contain" : "cover"} accessible={false} onError={() => setFailed(url)} />
       : <Image source={placeholder} style={s.placeholder} contentFit="contain" accessible={false} />}
   </View>;
 }
