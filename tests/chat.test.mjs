@@ -33,6 +33,21 @@ test('missing migrations, denied access, and offline reads are errors rather tha
     await assert.rejects(service.list()); await assert.rejects(service.messages('other-room'));
   }
 });
+test('chat creation submits the selected friend IDs and list fallback preserves older servers', async () => {
+  const calls = [];
+  const service = createChatService({ rpc(name, args) {
+    calls.push([name, args]);
+    if (name === 'get_mimo_chat_list') return Promise.resolve({ error: { code: 'PGRST202' }, data: null });
+    return Promise.resolve({ error: null, data: name === 'start_mimo_chat' ? 'new-room' : [{ id: 'direct-room' }] });
+  } });
+  assert.deepEqual(await service.list(), [{ id: 'direct-room' }]);
+  assert.equal(await service.start(['friend-1', 'friend-2'], 'request-id'), 'new-room');
+  assert.deepEqual(calls, [
+    ['get_mimo_chat_list', undefined],
+    ['get_mimo_chats', undefined],
+    ['start_mimo_chat', { friend_ids: ['friend-1', 'friend-2'], request_id: 'request-id' }],
+  ]);
+});
 test('shared memories use the authenticated inbox cursor and fetch details by the shared ID', async () => {
   const request = new AbortController();
   const inbox = [{ id: 'shared-memory', first_message_seq: 3 }, { id: 'other-memory', first_message_seq: 7 }];

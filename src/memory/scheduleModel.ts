@@ -1,6 +1,14 @@
+import type { Schedule } from './scheduleService.ts';
+
 export function localDay(date = new Date()): string {
   return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
     .map((value, index) => String(value).padStart(index === 0 ? 4 : 2, '0')).join('-');
+}
+
+export function dayInZone(zone?: string, date = new Date()): string {
+  if (!zone) return localDay(date);
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+  return ['year', 'month', 'day'].map(type => parts.find(part => part.type === type)?.value).join('-');
 }
 
 export function calendarMonth(date: string, offset = 0): Date {
@@ -45,6 +53,29 @@ export function proposalStarts(mine: number[], peer: number[]): number[] {
     Array.from({ length: (end - start) / proposalMinutes }, (_, index) => start + index * proposalMinutes));
 }
 
+export function groupScheduleStatus(schedule: Schedule, userId: string) {
+  if (!schedule.group_participants) return undefined;
+  const participants = Object.entries(schedule.group_participants)
+    .map(([id, participant]) => ({ ...participant, id }));
+  const submitted = participants.filter(participant => !!participant.hours?.length).length;
+  const common = submitted === participants.length
+    ? hours.filter(hour => participants.every(participant => participant.hours?.includes(hour))) : [];
+  const proposed = schedule.proposed_start;
+  const version = schedule.proposal_version ?? 0;
+  const accepted = participants.filter(p => p.id !== schedule.created_by && p.acceptedVersion === version).length;
+  const mine = schedule.group_participants[userId];
+  const organizer = userId === schedule.created_by;
+  const phase: ReturnType<typeof schedulePhase> | 'cancelled' = schedule.cancelled_at ? 'cancelled' : schedule.confirmed_at ? 'confirmed'
+    : proposed != null ? (!organizer && mine && mine.acceptedVersion !== version ? 'accept' : 'proposed')
+      : !mine?.hours?.length ? 'respond' : submitted !== participants.length ? 'waiting'
+        : common.length ? 'recommend' : 'noOverlap';
+  const progress = proposed != null
+    ? `수락 ${accepted}/${participants.length - 1}명`
+    : `가능 시간 입력 ${submitted}/${participants.length}명`;
+  return { participants, submitted, common, accepted, mine, organizer, phase, progress,
+    name: schedule.group_name || '그룹 채팅', starts: common.flatMap(hour => [hour * 60, hour * 60 + 30]) };
+}
+
 export const minutesLabel = (minute: number) =>
   String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0');
 export const proposalLabel = (start: number) => minutesLabel(start) + '–' + minutesLabel(start + proposalMinutes);
@@ -52,10 +83,12 @@ export const proposalLabel = (start: number) => minutesLabel(start) + '–' + mi
 const shortFormat = new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', weekday: 'short', timeZone: 'UTC' });
 export const shortDateLabel = (day: string) => shortFormat.format(new Date(day + 'T12:00:00Z'));
 
+type SchedulePhase = 'confirmed' | 'proposed' | 'accept' | 'respond' | 'waiting' | 'recommend' | 'noOverlap';
+
 export function schedulePhase(schedule: {
   created_by: string; organizer_hours: number[]; guest_hours: number[] | null;
   proposed_start?: number | null; proposed_by?: string | null; confirmed_at?: string | null;
-}, userId: string) {
+}, userId: string): SchedulePhase {
   if (schedule.confirmed_at && schedule.proposed_start != null) return 'confirmed';
   if (schedule.proposed_start != null) return schedule.proposed_by === userId ? 'proposed' : 'accept';
   const organizer = schedule.created_by === userId;

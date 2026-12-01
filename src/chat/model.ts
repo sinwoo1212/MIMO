@@ -1,4 +1,18 @@
-import type { Message } from './types.ts';
+import type { Chat, Message } from './types.ts';
+
+export function directChat(chats: Chat[], peerId?: string) {
+  return chats.find(chat => chat.kind !== 'group' && chat.peer.id === peerId);
+}
+
+export function chatParticipant(chat: Chat | undefined, userId: string) {
+  return chat?.kind === 'group' ? chat.participants.find(person => person.id === userId) : chat?.peer;
+}
+
+export function chatTitle(chat: Chat): string {
+  return chat.kind === 'group'
+    ? chat.participants.map(profile => profile.name).join(', ') || '그룹 채팅'
+    : chat.peer.name;
+}
 
 export function mergeMessages(current: Message[], incoming: Message[]): Message[] {
   const rows = new Map(current.map(message => [message.seq, message]));

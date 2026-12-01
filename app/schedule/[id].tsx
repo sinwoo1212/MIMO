@@ -6,7 +6,8 @@ import { useChats } from '../../src/chat/ChatProvider';
 import { AppText, EmptyState, Loading, Touch } from '../../src/components/ui';
 import { useMemoryFlow } from '../../src/memory/MemoryFlowProvider';
 import { ActionButton, MemoryScreen, MemorySummary, scheduleColors } from '../../src/memory/components';
-import { dateLabel, hourLabel, localDay, minutesLabel, overlapRanges, proposalLabel, proposalStarts, schedulePhase } from '../../src/memory/scheduleModel';
+import { GroupScheduleDetail } from '../../src/memory/GroupScheduleDetail';
+import { dateLabel, dayInZone, groupScheduleStatus, hourLabel, minutesLabel, overlapRanges, proposalLabel, proposalStarts, schedulePhase } from '../../src/memory/scheduleModel';
 import { scheduleService, useSchedule } from '../../src/memory/useSchedule';
 import { colors } from '../../src/theme';
 
@@ -33,7 +34,8 @@ export default function ScheduleStatusScreen() {
   </View></MemoryScreen>;
 
   const organizer = schedule.created_by === session?.userId;
-  const peer = chats.chats.find(chat => chat.id === schedule.room_id)?.peer;
+  const chat = chats.chats.find(chat => chat.id === schedule.room_id);
+  const peer = chat?.kind === 'group' ? undefined : chat?.peer;
   const partner = peer?.name ?? '친구';
   const mine = organizer ? schedule.organizer_hours : schedule.guest_hours;
   const theirs = organizer ? schedule.guest_hours : schedule.organizer_hours;
@@ -77,9 +79,13 @@ export default function ScheduleStatusScreen() {
       memory: { ...schedule.memory, id: schedule.memory_key ?? schedule.id, createdAt: schedule.created_at,
         sharedMemoryId: schedule.shared_memory_id ?? undefined },
       peer, roomId: schedule.room_id, previousScheduleId: schedule.id, scheduleTimeZone: schedule.time_zone,
-    }, schedule.visit_date >= localDay() ? schedule.visit_date : undefined);
+    }, schedule.visit_date >= dayInZone(schedule.time_zone) ? schedule.visit_date : undefined);
     router.push('/schedule/date');
   }
+
+  const group = groupScheduleStatus(schedule, session?.userId ?? '');
+  if (group) return <GroupScheduleDetail key={schedule.id} schedule={schedule} status={group} error={error}
+    onChanged={updated => { setSchedule(updated); void chats.refresh(); }} refresh={refresh} onChangeDate={changeDate} />;
 
   return <MemoryScreen title={confirmed ? '확정 일정' : '시간 맞추기'}>
     <ScrollView ref={scroll} style={s.scroll} contentContainerStyle={s.content} showsVerticalScrollIndicator={false}

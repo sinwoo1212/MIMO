@@ -57,10 +57,11 @@ internal object OverlayLinks {
   }
 }
 
-internal data class OverlayLinkDraft(val friendId: String, val url: String, val tag: String, val note: String, val customTitle: String = "") {
+internal data class OverlayLinkDraft(val friendId: String, val url: String, val tag: String, val note: String, val customTitle: String = "", val roomId: String? = null) {
   val address = OverlayLinks.normalize(url)
+  val recipientKey = roomId?.let { "group:$it" } ?: friendId
   init {
-    require(friendId.isNotBlank()) { "받을 친구를 선택해 주세요." }
+    require(if (roomId == null) friendId.isNotBlank() else roomId.isNotBlank() && friendId.isEmpty()) { "받는 사람을 선택해 주세요." }
     require(tag in OverlayLinks.tags) { "태그를 하나 선택해 주세요." }
     require(note.length <= 100) { "메모는 100자 이내로 적어 주세요." }
     require(customTitle.length <= 120) { "링크 제목은 120자 이내로 적어 주세요." }
@@ -69,5 +70,5 @@ internal data class OverlayLinkDraft(val friendId: String, val url: String, val 
   fun body() = listOf(note.trim(), address).filter { it.isNotEmpty() }.joinToString("\n")
   fun title(sharedTitle: String? = null, previewTitle: String? = null) =
     customTitle.trim().takeIf { it.isNotEmpty() } ?: sharedTitle ?: previewTitle ?: URI(address).host.take(120)
-  fun identityKey() = listOf(friendId, address, tag, note.trim(), customTitle.trim())
+  fun identityKey() = listOf(recipientKey, address, tag, note.trim(), customTitle.trim())
 }

@@ -21,15 +21,15 @@
   <header class="header"><h1 id="heading">친구에게 보내기</h1><button class="close" id="close" aria-label="닫기">✕</button></header>
   <div class="scroll" id="scroll"><div class="content">
     <div class="url-field" id="urlField"><input id="url" aria-label="링크 주소" type="url" placeholder="링크를 입력해 주세요" autocomplete="off"><button id="paste">붙여넣기</button></div>
-    <p class="status" id="loading">친구를 불러오는 중이에요.</p>
+    <p class="status" id="loading">받는 사람을 불러오는 중이에요.</p>
     <div class="friends" id="friends"></div>
     <div class="empty" id="empty" hidden><p class="detail">링크를 보낼 친구를 추가해 주세요.</p><button class="utility" id="openFriends">MIMO에서 친구 추가</button></div>
-    <button class="recipient" id="recipient" aria-label="친구 다시 선택" hidden><div class="portrait" id="portrait"></div><div class="info"><div class="name" id="recipientName"></div><p class="detail">선택한 콘텐츠와 함께 전달돼요.</p></div></button>
+    <button class="recipient" id="recipient" aria-label="받는 사람 다시 선택" hidden><div class="portrait" id="portrait"></div><div class="info"><div class="name" id="recipientName"></div><p class="detail">선택한 콘텐츠와 함께 전달돼요.</p></div></button>
     <section class="section" id="titleSection" hidden><h2><label for="linkTitle">링크 제목</label></h2><input class="title-input" id="linkTitle" type="text" placeholder="링크에서 가져온 제목 사용" maxlength="120"></section>
     <section class="section" id="tagSection" hidden><h2>태그</h2><div class="tags" role="radiogroup" aria-label="보내고 싶은 마음"><button class="tag" role="radio" aria-checked="false">사고 싶어</button><button class="tag" role="radio" aria-checked="false">가고 싶어</button><button class="tag" role="radio" aria-checked="false">재미있어</button></div><p class="detail">보내고 싶은 마음을 골라주세요.</p></section>
     <section class="section" id="memoSection" hidden><div class="memo-heading"><h2>한 줄 메모</h2><span class="detail">선택</span></div><div class="memo-box"><textarea id="memo" aria-label="한 줄 메모" placeholder="함께 보내고 싶은 말을 적어보세요." maxlength="100" rows="2"></textarea><p class="detail counter" id="counter">0 / 100</p></div></section>
     <p id="error" class="error" role="alert" hidden></p>
-    <button class="utility" id="retry" hidden>친구 목록 다시 불러오기</button>
+    <button class="utility" id="retry" hidden>받는 사람 목록 다시 불러오기</button>
     <button class="utility" id="openApp" hidden>MIMO에서 로그인 확인</button>
     <button class="primary" id="send" disabled>친구를 선택해 주세요</button>
     <button class="secondary" id="kakao">카카오톡 친구에게 공유</button>
@@ -57,7 +57,7 @@
       row.append(avatar(friend));
       const info=document.createElement('div');info.className='info';
       const name=document.createElement('div');name.className='name';name.textContent=friend.name;
-      const caption=document.createElement('div');caption.className='caption';caption.textContent='MIMO 친구';info.append(name,caption);row.append(info);
+      const caption=document.createElement('div');caption.className='caption';caption.textContent=friend.roomId?'그룹 채팅 · '+friend.memberCount+'명':'MIMO 친구';info.append(name,caption);row.append(info);
       if(friend.id===state.selected){const check=document.createElement('img');check.src='../figma/share-selected.svg';check.className='check';check.width=24;check.height=24;check.alt='';row.append(check);}
       row.disabled=state.busy;
       row.onclick=()=>{state.selected=friend.id;renderFriends();update();};byId('friends').append(row);
@@ -96,7 +96,9 @@
     catch {state.manual=true;byId('error').textContent='올바른 http 또는 https 링크를 입력해 주세요.';byId('error').hidden=false;update();return;}
     if(state.step==='friends'){step('compose');return;}
     state.busy=true;update();renderFriends();
-    post('send',{friendId:state.selected,url:state.url,tag:state.tag,note:byId('memo').value,title:byId('linkTitle').value});
+    const friend=selected();
+    const target=friend.roomId?{roomId:friend.roomId}:{friendId:friend.id};
+    post('send',{...target,url:state.url,tag:state.tag,note:byId('memo').value,title:byId('linkTitle').value});
   };
   byId('retry').onclick=()=>post('load');
   byId('openApp').onclick=()=>post('openApp');byId('openFriends').onclick=()=>post('openApp');

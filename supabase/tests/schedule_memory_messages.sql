@@ -1,6 +1,6 @@
 begin;
 insert into public.mimo_friendships(user_low,user_high)
-values ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000003');
+values ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000003') on conflict do nothing;
 set local role authenticated;
 set local request.jwt.claim.sub='00000000-0000-0000-0000-000000000001';
 do $$

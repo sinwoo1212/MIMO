@@ -15,8 +15,10 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ChatAvatar } from "../src/chat/ChatAvatar";
 import { chatService, useChats } from "../src/chat/ChatProvider";
-import { newClientId } from "../src/chat/model";
+import { chatTitle, directChat, newClientId } from "../src/chat/model";
+import type { Chat } from "../src/chat/types";
 import { PhotoViewer } from "../src/components/PhotoViewer";
 import { AppText, Touch } from "../src/components/ui";
 import { useApp } from "../src/data/AppProvider";
@@ -31,6 +33,7 @@ import {
   createLinkSender,
   recipientLabel,
   shareBody,
+  type ShareTarget,
 } from "../src/data/linkShare";
 import { shareTags, type ShareTag } from "../src/data/linkTags";
 import { normalizeUrl } from "../src/data/model";
@@ -41,6 +44,7 @@ import { parseSharedLink } from "../src/data/sharedLink";
 import { readText } from "../src/friends/clipboard";
 import { Avatar } from "../src/friends/components";
 import { useFriends } from "../src/friends/FriendProvider";
+import type { FriendProfile } from "../src/friends/types";
 import { MemoryPhoto } from "../src/memory/components";
 import { useMemoryFlow } from "../src/memory/MemoryFlowProvider";
 import { colors, fonts } from "../src/theme";
@@ -51,6 +55,10 @@ type Preview = { url: string; source: string; metadata?: LinkMetadata };
 type Step = "input" | "friends" | "compose" | "selfSave";
 type Operation = "preview" | "save" | "send" | "share" | "pick";
 type Kind = "link" | "photo";
+type Recipient = { key: string; name: string } & (
+  | { kind: "friend"; profile: FriendProfile }
+  | { kind: "group"; room: Extract<Chat, { kind: "group" }> }
+);
 
 async function fetchPreview(url: string, copiedTitle?: string) {
   let native: LinkMetadata | null | undefined;
@@ -194,8 +202,7 @@ function SaveDraft({
   latest.current = { app, chat };
   const sender = useRef<ReturnType<typeof createLinkSender> | null>(null);
   const roomFor = async (friendId: string) =>
-    (latest.current.chat.chats.find((room) => room.peer.id === friendId) ??
-      (await chatService.list()).find((room) => room.peer.id === friendId))?.id;
+    (directChat(latest.current.chat.chats, friendId) ?? directChat(await chatService.list(), friendId))?.id;
   const photoSender = useRef<ReturnType<typeof createPhotoSender> | null>(null);
   if (!photoSender.current) photoSender.current = createPhotoSender(roomFor, chatService.sendPhoto);
   if (!sender.current) {
@@ -208,7 +215,11 @@ function SaveDraft({
     });
   }
   const busy = operation !== undefined;
-  const selectedFriend = app.friends.find((friend) => friend.id === selectedId);
+  const recipients: Recipient[] = app.friends.map(profile => ({ kind: "friend", key: `friend:${profile.id}`, name: profile.name, profile }));
+  for (const room of chat.chats) {
+    if (room.kind === "group") recipients.push({ kind: "group", key: `group:${room.id}`, name: chatTitle(room), room });
+  }
+  const selected = recipients.find(recipient => recipient.key === selectedId);
   const hasContent = kind === "photo" ? !!photo : !!preview;
   const validLink = !!parseSharedLink([{ shareType: "text", value: url }]);
 
@@ -222,6 +233,9 @@ function SaveDraft({
       }, 0);
     };
   }, [requestId]);
+  useEffect(() => {
+    if (step === "friends") void chat.refresh();
+  }, [step, chat.refresh]);
 
   useEffect(() => {
     const subscription = Keyboard.addListener("keyboardDidShow", () => {
@@ -350,11 +364,12 @@ function SaveDraft({
     setViewer(true);
   }
   function send() {
-    if (!selectedFriend || !hasContent || !tag) return;
+    if (!selected || !hasContent || !tag) return;
+    const target: ShareTarget = selected.kind === "group" ? { roomId: selected.room.id } : { friendId: selected.profile.id };
     void run("send", async () => {
       let roomId: string;
       if (kind === "photo" && photo) {
-        roomId = await photoSender.current!(selectedFriend.id, photo, {
+        roomId = await photoSender.current!(target, photo, {
           title: photoTitle.trim(),
           note: note.trim(),
           tags: [tag],
@@ -362,7 +377,7 @@ function SaveDraft({
       } else if (kind === "link" && preview) {
         const metadata = await metadataFor(preview);
         roomId = await sender.current!.send({
-          friendId: selectedFriend.id,
+          ...target,
           url: preview.url,
           title,
           note,
@@ -413,7 +428,7 @@ function SaveDraft({
     selfSaveOrigin.current = origin;
     changeStep("selfSave");
   }
-  const label = recipientLabel(selectedFriend?.name);
+  const label = recipientLabel(selected?.name);
 
   return (
     <KeyboardAvoidingView
@@ -538,26 +553,26 @@ function SaveDraft({
           {step === "friends" && (
             <>
               <View style={s.friendList}>
-                {app.friends.map((friend) => (
+                {recipients.map((recipient) => (
                   <Touch
-                    key={friend.id}
-                    accessibilityLabel={friend.name}
+                    key={recipient.key}
+                    accessibilityLabel={recipient.kind === "group" ? `${recipient.name}, 그룹 채팅` : recipient.name}
                     accessibilityState={{
-                      selected: friend.id === selectedId,
+                      selected: recipient.key === selectedId,
                       disabled: busy,
                     }}
                     disabled={busy}
-                    onPress={() => setSelectedId(friend.id)}
+                    onPress={() => setSelectedId(recipient.key)}
                     style={s.friendRow}
                   >
-                    <Avatar profile={friend} size={48} />
+                    {recipient.kind === "group" ? <ChatAvatar chat={recipient.room} /> : <Avatar profile={recipient.profile} size={48} />}
                     <View style={s.friendInfo}>
                       <AppText weight="semibold" style={s.friendName}>
-                        {friend.name}
+                        {recipient.name}
                       </AppText>
-                      <AppText style={s.caption}>MIMO 친구</AppText>
+                      <AppText style={s.caption}>{recipient.kind === "group" ? `그룹 채팅 · ${recipient.room.participants.length + 1}명` : "MIMO 친구"}</AppText>
                     </View>
-                    {friend.id === selectedId && (
+                    {recipient.key === selectedId && (
                       <Image
                         source={selectedIcon}
                         style={s.check}
@@ -566,8 +581,8 @@ function SaveDraft({
                     )}
                   </Touch>
                 ))}
-                {!social.ready && (
-                  <AppText style={s.caption}>친구를 불러오는 중이에요.</AppText>
+                {(!social.ready || !chat.ready) && (
+                  <AppText style={s.caption}>받는 사람을 불러오는 중이에요.</AppText>
                 )}
                 {social.error && (
                   <Touch
@@ -579,9 +594,14 @@ function SaveDraft({
                     <AppText style={s.error}>친구 목록 다시 불러오기</AppText>
                   </Touch>
                 )}
-                {social.ready && !social.error && !app.friends.length && (
+                {chat.error && (
+                  <Touch disabled={busy || chat.refreshing} onPress={() => { void chat.refresh(); }}>
+                    <AppText style={s.error}>그룹 채팅 목록 다시 불러오기</AppText>
+                  </Touch>
+                )}
+                {social.ready && chat.ready && !social.error && !chat.error && !recipients.length && (
                   <View style={s.empty}>
-                    <AppText>링크를 보낼 친구를 추가해 주세요.</AppText>
+                    <AppText>보낼 친구를 추가해 주세요.</AppText>
                     <Touch onPress={() => router.push("/invite")}>
                       <AppText weight="semibold">친구 추가</AppText>
                     </Touch>
@@ -590,7 +610,7 @@ function SaveDraft({
               </View>
               <Primary
                 label={label}
-                disabled={busy || !selectedFriend || (!hasContent && !composed.current)}
+                disabled={busy || !selected || (!hasContent && !composed.current)}
                 onPress={() => changeStep("compose")}
               />
               {kind === "link" && <Touch
@@ -614,27 +634,27 @@ function SaveDraft({
             <>
               {step === "compose" && <Touch
                 accessibilityLabel={
-                  selectedFriend ? "친구 다시 선택" : "보낼 친구 선택"
+                  selected ? "받는 사람 다시 선택" : "받는 사람 선택"
                 }
                 disabled={busy}
                 onPress={() => changeStep("friends")}
                 style={s.recipient}
               >
-                {selectedFriend ? (
+                {selected ? (
                   <>
                     <View style={s.recipientAvatar}>
-                      <Avatar profile={selectedFriend} size={52} />
+                      {selected.kind === "group" ? <ChatAvatar chat={selected.room} /> : <Avatar profile={selected.profile} size={52} />}
                       <AppText
                         weight="medium"
                         numberOfLines={1}
                         style={s.avatarName}
                       >
-                        {selectedFriend.name}
+                        {selected.name}
                       </AppText>
                     </View>
                     <View style={s.recipientInfo}>
                       <AppText weight="semibold" style={s.friendName}>
-                        {selectedFriend.name}에게 보내요
+                        {selected.name}에게 보내요
                       </AppText>
                       <AppText style={s.detailCaption}>
                         선택한 콘텐츠와 함께 전달돼요.
@@ -642,7 +662,7 @@ function SaveDraft({
                     </View>
                   </>
                 ) : (
-                  <AppText weight="semibold">보낼 친구 선택</AppText>
+                  <AppText weight="semibold">받는 사람 선택</AppText>
                 )}
               </Touch>}
               {kind === "photo" && (
@@ -795,7 +815,7 @@ function SaveDraft({
         {step === "selfSave" && <Primary label={operation === "save" ? "저장 중…" : "저장하기"}
           disabled={busy || !tag || !preview} onPress={saveOnly} />}
         {step === "compose" && <Primary label={operation === "send" ? "보내는 중…" : label}
-          disabled={busy || !tag || !selectedFriend || !hasContent} onPress={send} />}
+          disabled={busy || !tag || !selected || !hasContent} onPress={send} />}
       </View>
       {viewer && photo && <PhotoViewer uri={photo.uri} title={photoTitle} onClose={() => setViewer(false)} />}
     </KeyboardAvoidingView>

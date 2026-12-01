@@ -8,7 +8,7 @@ import java.net.URI
 
 internal class OverlayShareApi(private val auth: JSONObject) {
   val userId: String = auth.getString("userId")
-  fun rpc(name: String, body: JSONObject = JSONObject()): Any {
+  fun rpc(name: String, body: JSONObject = JSONObject(), missingResult: Any? = null): Any {
     check(auth.getLong("expiresAt") > System.currentTimeMillis() + 5000) { "로그인 갱신이 필요해요. MIMO를 한 번 열어 주세요." }
     val connection = URI(auth.getString("url").trimEnd('/') + "/rest/v1/rpc/" + name).toURL().openConnection() as HttpURLConnection
     try {
@@ -24,10 +24,11 @@ internal class OverlayShareApi(private val auth: JSONObject) {
       val text = stream?.use { String(readLimited(it, 2 * 1024 * 1024), Charsets.UTF_8) } ?: ""
       if (status !in 200..299) {
         val code = try { JSONObject(text).optString("code") } catch (_: Exception) { "" }
+        if (code == "PGRST202" && missingResult != null) return missingResult
         throw IllegalStateException(when {
           status == 401 -> "로그인 갱신이 필요해요. MIMO를 한 번 열어 주세요."
           code == "PGRST202" || code == "42703" -> "링크 공유 DB 업데이트가 필요해요."
-          status == 403 -> "이 친구에게 전송할 권한을 확인할 수 없어요."
+          status == 403 -> "이 채팅방에 전송할 권한을 확인할 수 없어요."
           else -> "전송을 완료하지 못했어요. 연결을 확인하고 다시 시도해 주세요."
         })
       }
@@ -37,6 +38,21 @@ internal class OverlayShareApi(private val auth: JSONObject) {
   }
 
   fun friends(): JSONArray = (rpc("get_mimo_social_state") as JSONObject).getJSONArray("friends")
+  fun recipients(): JSONArray {
+    val recipients = friends()
+    val rooms = rpc("get_mimo_chat_list", missingResult = JSONArray()) as JSONArray
+    for (i in 0 until rooms.length()) {
+      val room = rooms.getJSONObject(i)
+      if (room.optString("kind") != "group") continue
+      val id = room.getString("id")
+      val participants = room.getJSONArray("participants")
+      val names = (0 until participants.length()).map { participants.getJSONObject(it).getString("name") }
+      recipients.put(JSONObject().put("id", "group:$id").put("roomId", id)
+        .put("name", names.joinToString(", ").ifBlank { "그룹 채팅" })
+        .put("memberCount", participants.length() + 1))
+    }
+    return recipients
+  }
   fun room(friendId: String): String {
     val rooms = rpc("get_mimo_chats") as JSONArray
     for (i in 0 until rooms.length()) {
@@ -50,7 +66,8 @@ internal class OverlayShareApi(private val auth: JSONObject) {
     if (thumbnailUrl != null) link.put("thumbnailUrl", thumbnailUrl)
     rpc("send_mimo_link", JSONObject().put("chat_id", room).put("message_body", draft.body()).put("dedupe_id", id).put("link_data", link))
     return JSONObject().put("id", id).put("url", draft.address).put("title", title).put("note", draft.note.trim())
-      .put("tag", draft.tag).put("friendId", draft.friendId).put("thumbnailUrl", thumbnailUrl)
+      .put("tag", draft.tag).put("thumbnailUrl", thumbnailUrl)
+      .apply { if (draft.roomId != null) put("roomId", draft.roomId) else put("friendId", draft.friendId) }
   }
 
   companion object {

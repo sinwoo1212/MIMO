@@ -6,9 +6,13 @@ import { AppText, Touch } from '../components/ui';
 import { Avatar } from '../friends/components';
 import type { FriendProfile } from '../friends/types';
 import { colors } from '../theme';
+import { ChatAvatar } from './ChatAvatar';
+import { chatTitle } from './model';
+import type { Chat } from './types';
 
 type Props = {
   peer?: FriendProfile;
+  group?: Extract<Chat, { kind: 'group' }>;
   onClose(): void;
   onLinks(): void;
   onLeave(): Promise<void>;
@@ -16,7 +20,7 @@ type Props = {
 };
 
 // Mounted until the closing animation finishes; the native Modal owns Android back.
-export function RoomMenu({ peer, onClose, onLinks, onLeave, onLeft }: Props) {
+export function RoomMenu({ peer, group, onClose, onLinks, onLeave, onLeft }: Props) {
   const { width } = useWindowDimensions();
   const panelWidth = Math.min(width * 0.8, 400);
   const progress = useSharedValue(0);
@@ -94,9 +98,9 @@ export function RoomMenu({ peer, onClose, onLinks, onLeave, onLeft }: Props) {
           </View>
           <ScrollView style={{ flex: 1 }} contentContainerStyle={s.content}>
             <View style={s.person}>
-              {peer && <Avatar profile={peer} size={52} />}
+              {group ? <ChatAvatar chat={group} /> : peer && <Avatar profile={peer} size={52} />}
               <View style={{ flex: 1, gap: 4 }}>
-                <AppText weight="semibold">{peer?.name ?? '개인 채팅'}</AppText>
+                <AppText weight="semibold">{group ? chatTitle(group) : peer?.name ?? '개인 채팅'}</AppText>
                 {profile && peer && <AppText style={s.hint}>@{peer.username}</AppText>}
               </View>
             </View>
@@ -109,9 +113,9 @@ export function RoomMenu({ peer, onClose, onLinks, onLeave, onLeft }: Props) {
                 </View>
                 <AppText style={s.hint}>채팅방별 알림 설정은 아직 지원하지 않아요.</AppText>
               </View>
-              <Touch disabled={opening || !peer} accessibilityLabel="프로필 보기" style={s.row} onPress={() => setProfile(true)}>
+              {!group && <Touch disabled={opening || !peer} accessibilityLabel="프로필 보기" style={s.row} onPress={() => setProfile(true)}>
                 <AppText>프로필 보기</AppText><AppText style={s.chevron}>›</AppText>
-              </Touch>
+              </Touch>}
               <Touch disabled={opening} accessibilityLabel="공유한 링크 모아보기" style={s.row} onPress={() => close(onLinks)}>
                 <AppText>공유한 링크 모아보기</AppText><AppText style={s.chevron}>›</AppText>
               </Touch>
@@ -126,7 +130,7 @@ export function RoomMenu({ peer, onClose, onLinks, onLeave, onLeft }: Props) {
         <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="나가기 취소" disabled={leaving} onPress={back} />
         <View style={s.dialog}>
           <AppText accessibilityRole="header" weight="bold" style={s.question}>채팅방에서 나갈까요?</AppText>
-          <AppText style={s.explanation}>내 채팅 목록에서 숨겨져요. 대화는 보존되며 새 메시지를 주고받으면 다시 표시돼요.</AppText>
+          <AppText style={s.explanation}>{group ? '채팅 목록에서 사라지고 이 방의 메시지를 더 이상 받을 수 없어요.' : '내 채팅 목록에서 숨겨져요. 대화는 보존되며 새 메시지를 주고받으면 다시 표시돼요.'}</AppText>
           {!!error && <AppText accessibilityRole="alert" style={{ color: colors.error }}>{error}</AppText>}
           <View style={s.actions}>
             <Touch disabled={leaving} onPress={back} style={[s.action, { backgroundColor: colors.background }]}><AppText weight="medium">취소</AppText></Touch>

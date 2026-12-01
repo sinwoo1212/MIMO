@@ -4,6 +4,7 @@ import { createRepository } from './repository';
 import { storage } from './storage';
 import { useFriends } from '../friends/FriendProvider';
 import { useChats } from '../chat/ChatProvider';
+import { chatTitle } from '../chat/model';
 import type { LinkMetadata } from './linkMetadata';
 import { mergeSharedLink, type ShareDraft } from './linkShare';
 import type { ShareTag } from './linkTags';
@@ -34,7 +35,7 @@ export function AppProvider({ children }: PropsWithChildren) {
   useEffect(retry, [retry]);
   const value = useMemo<Context>(() => ({
     data, ready, loadError, retry,
-    friends: social.friends, conversations: chat.chats.map(room => ({ id: room.id, title: room.peer.name })), notices: social.notices,
+    friends: social.friends, conversations: chat.chats.map(room => ({ id: room.id, title: chatTitle(room) })), notices: social.notices,
     async saveLink(url, title, metadata, note, tag) {
       const now = new Date().toISOString();
       const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
