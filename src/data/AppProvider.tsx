@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
-import { createLink, emptyData, refreshSavedNaverPreview, type AppData, type Conversation, type Friend, type Notice } from './model';
+import { createLink, emptyData, refreshSavedNaverPreview, visibleToAccount, type AppData, type Conversation, type Friend, type Notice } from './model';
+import { useAuth } from '../auth/AuthProvider';
 import { createRepository } from './repository';
 import { storage } from './storage';
 import { useFriends } from '../friends/FriendProvider';
@@ -21,6 +22,7 @@ type Context = {
 };
 const AppContext = createContext<Context | null>(null);
 export function AppProvider({ children }: PropsWithChildren) {
+  const userId = useAuth().session?.userId;
   const social = useFriends();
   const chat = useChats();
   const repository = useRef(createRepository(storage)).current;
@@ -36,7 +38,7 @@ export function AppProvider({ children }: PropsWithChildren) {
   }, [repository]);
   useEffect(retry, [retry]);
   const value = useMemo<Context>(() => ({
-    data, ready, loadError, retry,
+    data: { ...data, links: data.links.filter(link => visibleToAccount(link, userId)) }, ready, loadError, retry,
     friends: social.friends, conversations: chat.chats.map(room => ({ id: room.id, title: chatTitle(room) })), notices: social.notices,
     async saveLink(url, title, metadata, note, tag) {
       const now = new Date().toISOString();
@@ -64,9 +66,10 @@ export function AppProvider({ children }: PropsWithChildren) {
       }));
     },
     async saveScreenshot(screenshot, tag) {
-      const memory = { ...screenshotMemory(screenshot, screenshot.path, new Date().toISOString()), ...(tag ? { tags: [tag] } : {}) };
+      if (!userId) throw new Error('로그인 후 다시 시도해 주세요.');
+      const memory = { ...screenshotMemory(screenshot, userId + ':' + screenshot.path, new Date().toISOString()), savedBy: userId, ...(tag ? { tags: [tag] } : {}) };
       setData(await repository.update(current => {
-        const old = current.links.find(link => link.url === memory.url);
+        const old = current.links.find(link => link.url === memory.url && visibleToAccount(link, userId));
         return { ...current, links: old ? current.links.map(link => link === old ? { ...old, ...memory, id: old.id, createdAt: old.createdAt } : link) : [memory, ...current.links] };
       }));
     },
@@ -76,7 +79,7 @@ export function AppProvider({ children }: PropsWithChildren) {
     async setConfirmExternalLinks(confirmExternalLinks) {
       setData(await repository.update(current => ({ ...current, settings: { confirmExternalLinks } })));
     },
-  }), [data, ready, loadError, retry, repository, social.friends, social.notices, chat.chats]);
+  }), [data, ready, loadError, retry, repository, social.friends, social.notices, chat.chats, userId]);
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
 export function useApp() {

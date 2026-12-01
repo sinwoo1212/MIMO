@@ -1,10 +1,12 @@
 export type ScreenshotAnalysis = { title: string; description: string; keywords: string[]; text: string };
-export type Screenshot = ScreenshotAnalysis & { path: string };
+import { readCandidates, validConfirmedPlace, type ConfirmedPlace } from './imagePlace.ts';
+export type Screenshot = ScreenshotAnalysis & { path: string; place?: ConfirmedPlace };
 export const screenshotBucket = 'mimo-screenshots';
 export function validScreenshot(value: unknown): value is Screenshot {
   if (!value || typeof value !== 'object') return false;
   const s = value as Screenshot;
-  return typeof s.path === 'string' && /^[\da-f-]{36}\/[\da-f-]{36}\.(png|jpg|webp)$/i.test(s.path) && validAnalysis(s);
+  return typeof s.path === 'string' && /^[\da-f-]{36}\/[\da-f-]{36}\.(png|jpg|webp)$/i.test(s.path) && validAnalysis(s) &&
+    (s.place == null || validConfirmedPlace(s.place));
 }
 export function validAnalysis(value: unknown): value is ScreenshotAnalysis {
   if (!value || typeof value !== 'object') return false;
@@ -12,6 +14,12 @@ export function validAnalysis(value: unknown): value is ScreenshotAnalysis {
   return typeof s.title === 'string' && s.title.trim().length > 0 && s.title.length <= 120 &&
     typeof s.description === 'string' && s.description.length <= 1000 && typeof s.text === 'string' && s.text.length <= 12000 &&
     Array.isArray(s.keywords) && s.keywords.length <= 30 && s.keywords.every(k => typeof k === 'string' && k.length > 0 && k.length <= 80);
+}
+export function parseImageAnalysis(value: unknown) {
+  if (!validAnalysis(value)) return undefined;
+  const { title, description, keywords, text } = value;
+  const place_candidates = readCandidates('place_candidates' in value ? value.place_candidates : undefined, text);
+  return { title, description, keywords, text, place_candidates };
 }
 // A stable identity, never a public image URL or expiring signed URL.
 export function screenshotUrl(path: string) { return `https://mimo.internal/screenshots/${path}`; }
@@ -27,7 +35,8 @@ export function screenshotMatches(s: Screenshot, query: string, extra = '') {
   const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ');
   const stop = new Set(['전에', '저장한', '저장했던', '공유한', '받은', '스크린샷', '이미지', '사진', '기억', '찾아줘', '찾아주세요', '보여줘', '보여주세요', '관련', '있는', '그', '좀', '내가']);
   const terms = normalize(query).split(/\s+/u).filter(Boolean).filter(t => !stop.has(t));
-  const searchable = normalize([s.title, s.description, s.text, ...s.keywords, extra].join(' '));
+  const p = s.place;
+  const searchable = normalize([s.title, s.description, s.text, ...s.keywords, p?.name, p?.type, p?.region, p?.address, extra].join(' '));
   return terms.every(term => searchable.includes(term) || searchable.includes(term.replace(/(?:에서|으로|이랑|을|를|은|는|이|가|에|와|과)$/u, '')));
 }
 

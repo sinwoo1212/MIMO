@@ -26,7 +26,10 @@ Deno.test('authenticated image analysis, privacy and retryable failures without 
         const body = JSON.parse(String(init?.body));
         assert(body.messages[1].content[1].image_url.url.startsWith('data:image/png;base64,'), 'Send authorized image bytes, never arbitrary URLs');
         if (mode === 'failure') return Response.json({ error: 'upstream' }, { status: 503 });
-        const content = mode === 'malformed' ? '{}' : JSON.stringify({ ...analysis, coordinates: [1,2] });
+        const content = mode === 'malformed' ? '{}' : mode === 'invalid-json' ? '{' : mode === 'place'
+          ? JSON.stringify({ ...analysis, text: '솔다방 부산', place_candidates: [
+            { name: '솔다방', region: '부산', address: '추측 주소', type: '카페', evidence: '솔다방 부산', confidence: 'clear' },
+          ] }) : JSON.stringify({ ...analysis, coordinates: [1,2] });
         return Response.json({ choices: [{ message: { content } }] });
       }
       throw new Error(`Unexpected request ${url}`);
@@ -43,10 +46,17 @@ Deno.test('authenticated image analysis, privacy and retryable failures without 
     assert((await handleScreenshot(request())).status === 502, 'Expose retryable upstream failure');
     mode = 'malformed';
     assert((await handleScreenshot(request())).status === 502, 'Never fabricate successful analysis');
+    mode = 'invalid-json';
+    assert((await handleScreenshot(request())).status === 502, 'Reject malformed JSON');
+    mode = 'place';
+    const before = Number(aiCalls);
+    const place = await (await handleScreenshot(request())).json();
+    assert(aiCalls === before + 1 && place.title === analysis.title && place.place_candidates[0]?.address === '' &&
+      place.place_candidates[0]?.region === '부산', 'Single image request returns base analysis and grounded place');
     mode = 'success';
     const result = await handleScreenshot(request());
     assert(result.status === 200, 'Retry succeeds');
-    assert(JSON.stringify(await result.json()) === JSON.stringify(analysis), 'Only supported analysis fields leave the server');
+    assert(JSON.stringify(await result.json()) === JSON.stringify({ ...analysis, place_candidates: [] }), 'Only supported analysis fields leave the server');
   } finally {
     globalThis.fetch = originalFetch;
     for (const [key, value] of Object.entries(previous)) value === undefined ? Deno.env.delete(key) : Deno.env.set(key, value);

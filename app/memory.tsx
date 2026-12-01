@@ -156,6 +156,14 @@ function MemoryDetail({ selection, storageKey }: { selection: MemorySelection; s
           <AppText style={s.small}>{savedDate.format(new Date(memory.createdAt))}</AppText>
         </View>
       </View>
+      {memory.screenshot?.place && <View style={s.panel}>
+          <AppText weight="bold" style={s.panelTitle}>저장한 장소</AppText>
+          {!!(memory.screenshot.place.name || memory.screenshot.place.type) &&
+            <AppText>{[memory.screenshot.place.name, memory.screenshot.place.type].filter(Boolean).join(' · ')}</AppText>}
+          {!!memory.screenshot.place.region && <AppText>{memory.screenshot.place.region}</AppText>}
+          {!!memory.screenshot.place.address && <AppText>{memory.screenshot.place.address}</AppText>}
+        {!!memory.screenshot.keywords.length && <AppText style={s.small}>검색 키워드 · {memory.screenshot.keywords.join(', ')}</AppText>}
+      </View>}
       <View style={[s.panel, s.appointment]}>
         {confirmed && <AppText weight="semibold" style={s.confirmedLabel}>일정 확정</AppText>}
         <AppText weight="bold" style={s.panelTitle}>우리의 다음 약속</AppText>
