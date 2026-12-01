@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calendarMonth, calendarWeeks, commonHours, dateLabel, hourLabel, hours, localDay, overlapRanges, proposalLabel, proposalStarts, schedulePhase, toggleHour } from '../src/memory/scheduleModel.ts';
+import { calendarMonth, calendarWeeks, commonHours, dateLabel, dayInZone, groupScheduleStatus, hourLabel, hours, localDay, overlapRanges, proposalLabel, proposalStarts, schedulePhase, toggleHour } from '../src/memory/scheduleModel.ts';
 import { createScheduleService, scheduleMemory } from '../src/memory/scheduleService.ts';
 
 test('calendar uses the local day, handles month boundaries and displays six-week months', () => {
@@ -69,4 +69,28 @@ test('both participants see the appropriate state, including legacy schedules', 
   for (const user of ['host', 'guest']) {
     assert.equal(schedulePhase({ ...proposed, confirmed_at: '2026-12-01T03:00:00Z' }, user), 'confirmed');
   }
+});
+
+test('group progress, common hours and versioned individual acceptances use every active participant', () => {
+  const schedule = { created_by: 'host', proposal_version: 2, group_name: '주말 모임', group_participants: {
+    host: { name: 'A', hours: [14, 15] },
+    first: { name: 'B', hours: [14, 15], acceptedVersion: 1 },
+    second: { name: 'C', hours: [14] },
+    third: { name: 'D', hours: null },
+  } };
+  assert.equal(groupScheduleStatus(schedule, 'host').progress, '가능 시간 입력 3/4명');
+  assert.equal(groupScheduleStatus(schedule, 'third').phase, 'respond');
+  schedule.group_participants.third.hours = [15];
+  assert.equal(groupScheduleStatus(schedule, 'host').phase, 'noOverlap');
+  schedule.group_participants.third.hours = [14, 16];
+  assert.deepEqual(groupScheduleStatus(schedule, 'host').starts, [840, 870]);
+  const proposed = { ...schedule, proposed_start: 840 };
+  assert.equal(groupScheduleStatus(proposed, 'first').phase, 'accept');
+  assert.equal(groupScheduleStatus(proposed, 'host').progress, '수락 0/3명');
+  proposed.group_participants.first.acceptedVersion = 2;
+  assert.equal(groupScheduleStatus(proposed, 'first').phase, 'proposed');
+  assert.equal(groupScheduleStatus(proposed, 'second').progress, '수락 1/3명');
+  assert.equal(groupScheduleStatus({ ...proposed, cancelled_at: 'now' }, 'host').phase, 'cancelled');
+  assert.equal(groupScheduleStatus({ ...proposed, confirmed_at: 'now' }, 'second').phase, 'confirmed');
+  assert.equal(dayInZone('Asia/Seoul', new Date('2026-12-01T16:00:00Z')), '2026-12-02');
 });

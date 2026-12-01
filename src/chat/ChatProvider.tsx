@@ -8,7 +8,7 @@ import { createChatStore } from './store';
 import type { Chat } from './types';
 
 export const chatService = createChatService(supabase);
-type ChatState = { chats: Chat[]; ready: boolean; error: string; refreshing: boolean; refresh(): Promise<void>; leave(roomId: string): Promise<void> };
+type ChatState = { chats: Chat[]; ready: boolean; error: string; refreshing: boolean; refresh(): Promise<void>; leave(roomId: string, group?: boolean): Promise<void> };
 const Context = createContext<ChatState | null>(null);
 export function ChatProvider({ children }: PropsWithChildren) {
   const { session } = useAuth();
@@ -22,8 +22,8 @@ export function ChatProvider({ children }: PropsWithChildren) {
     return () => { listener.remove(); store.dispose(); };
   }, [store]);
   useEffect(() => { void store.refresh(); }, [social.revision, store]);
-  return <Context.Provider value={{ ...state, refresh: store.refresh, leave: async roomId => {
-    await chatService.leave(roomId);
+  return <Context.Provider value={{ ...state, refresh: store.refresh, leave: async (roomId, group) => {
+    await chatService.leave(roomId, group);
     store.remove(roomId);
   } }}>{children}</Context.Provider>;
 }

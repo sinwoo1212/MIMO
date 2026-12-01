@@ -4,20 +4,21 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { AppText, EmptyState, Touch } from '../../src/components/ui';
 import { useMemoryFlow } from '../../src/memory/MemoryFlowProvider';
 import { ActionButton, Chevron, MemoryScreen, MemorySummary, scheduleColors } from '../../src/memory/components';
-import { calendarMonth, calendarWeeks, dateLabel, localDay } from '../../src/memory/scheduleModel';
+import { calendarMonth, calendarWeeks, dateLabel, dayInZone, localDay } from '../../src/memory/scheduleModel';
 import { colors } from '../../src/theme';
 
 const weekdays = ['일', '월', '화', '수', '목', '금', '토'];
 
 export default function ScheduleDateScreen() {
   const { draft, selectDate } = useMemoryFlow();
-  const [today, setToday] = useState(localDay);
+  const zone = draft?.selection.scheduleTimeZone;
+  const [today, setToday] = useState(() => dayInZone(zone));
   const [month, setMonth] = useState(() => calendarMonth(draft?.date ?? today));
   useFocusEffect(useCallback(() => {
-    setToday(localDay());
-    const timer = setInterval(() => setToday(localDay()), 60000);
+    setToday(dayInZone(zone));
+    const timer = setInterval(() => setToday(dayInZone(zone)), 60000);
     return () => clearInterval(timer);
-  }, []));
+  }, [zone]));
   const monthKey = localDay(month);
   const previousDisabled = monthKey <= today.slice(0, 7) + '-01';
   const selected = draft?.date;

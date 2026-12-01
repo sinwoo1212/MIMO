@@ -1,6 +1,7 @@
 import { supabase } from '../auth/supabaseClient';
 import { newClientId } from '../chat/model';
 import type { MessagePhoto } from '../chat/types';
+import type { ShareTarget } from './linkShare';
 import { photoBucket, photoBytes, type SharePhoto } from './sharePhoto';
 
 export function createPhotoSender(
@@ -8,13 +9,13 @@ export function createPhotoSender(
   send: (roomId: string, clientId: string, photo: MessagePhoto) => Promise<unknown>,
 ) {
   const drafts = new Map<string, { clientId: string; uploaded: boolean }>();
-  return async (friendId: string, photo: SharePhoto, detail: Omit<MessagePhoto, 'path'>) => {
+  return async (target: ShareTarget, photo: SharePhoto, detail: Omit<MessagePhoto, 'path'>) => {
     if (!supabase) throw new Error('로그인 후 다시 시도해 주세요.');
     const { data, error: sessionError } = await supabase.auth.getSession();
     const user = data.session?.user;
     if (sessionError || !user) throw new Error('로그인 후 다시 시도해 주세요.');
-    const roomId = await roomFor(friendId);
-    if (!roomId) throw new Error('친구와의 채팅방을 찾을 수 없어요. 잠시 후 다시 시도해 주세요.');
+    const roomId = target.roomId ?? (target.friendId ? await roomFor(target.friendId) : undefined);
+    if (!roomId) throw new Error('채팅방을 찾을 수 없어요. 잠시 후 다시 시도해 주세요.');
     const key = JSON.stringify([user.id, roomId, photo.uri, detail]);
     const attempt = drafts.get(key) ?? { clientId: newClientId(), uploaded: false };
     drafts.set(key, attempt);

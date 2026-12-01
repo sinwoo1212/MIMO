@@ -69,7 +69,12 @@ export function useRoom(roomId: string, userId: string) {
           }
           collected.push(...batch.filter(schedule => schedule.room_id === roomId));
         }
-        if (!controller.signal.aborted) setSchedules(current => ({ ...current, ...Object.fromEntries(collected.map(schedule => [schedule.id, schedule])) }));
+          if (!controller.signal.aborted) setSchedules(current => {
+            const next = { ...current };
+            for (const id of ids) delete next[id];
+            for (const schedule of collected) next[schedule.id] = schedule;
+            return next;
+          });
       } finally {
         checkingSchedules = false;
         if (schedulesQueued && !controller.signal.aborted) { schedulesQueued = false; refreshSchedules.current(); }

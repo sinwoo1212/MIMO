@@ -93,7 +93,7 @@ internal object OverlayShareWindow {
     private var clipboardTaken = false
     private var sharedLink = share
     private var ownerId: String? = null
-    private var friendIds = emptySet<String>()
+    private var recipientIds = emptySet<String>()
     var remove: (() -> Unit)? = null
     val view: WebView = object : WebView(context) {
       override fun onWindowFocusChanged(focused: Boolean) {
@@ -176,15 +176,15 @@ internal object OverlayShareWindow {
           catch (_: android.content.ActivityNotFoundException) { throw IllegalStateException("카카오톡을 설치한 후 다시 시도해 주세요.") }
         }
         "send" -> {
-          val draft = OverlayLinkDraft(data.getString("friendId"), data.getString("url"), data.getString("tag"),
-            data.optString("note"), data.optString("title"))
-          check(draft.friendId in friendIds) { "친구 목록을 다시 불러와 주세요." }
+          val draft = OverlayLinkDraft(data.optString("friendId"), data.getString("url"), data.getString("tag"),
+            data.optString("note"), data.optString("title"), if (data.has("roomId")) data.getString("roomId") else null)
+          check(draft.recipientKey in recipientIds) { "받는 사람 목록을 다시 불러와 주세요." }
           val sharedTitle = sharedLink?.takeIf { it.url == draft.address }?.title
           busy = true
           worker.execute {
             try {
               val api = currentApi()
-              val room = api.room(draft.friendId)
+              val room = draft.roomId ?: api.room(draft.friendId)
               // An uncertain send must retry with the same title and message ID.
               val attempt = sendAttempts.getOrPut(listOf(api.userId) + draft.identityKey()) {
                 val preview = OverlayLinkPreview.naver(draft.address)
@@ -204,11 +204,12 @@ internal object OverlayShareWindow {
       emit("loading")
       worker.execute {
         try {
-          val friends = currentApi().friends()
-          friendIds = (0 until friends.length()).map { friends.getJSONObject(it).getString("id") }.toSet()
-          emit("friends", JSONObject().put("friends", friends))
-          for (i in 0 until minOf(friends.length(), 30)) {
-            val friend = friends.getJSONObject(i)
+          val recipients = currentApi().recipients()
+          val ids = (0 until recipients.length()).map { recipients.getJSONObject(it).getString("id") }.toSet()
+          main.post { if (!destroyed) recipientIds = ids }
+          emit("friends", JSONObject().put("friends", recipients))
+          for (i in 0 until minOf(recipients.length(), 30)) {
+            val friend = recipients.getJSONObject(i)
             val avatar = friend.optString("avatarUrl").takeIf { it.startsWith("https://") } ?: continue
             images.execute {
               val image = OverlayShareApi.avatar(avatar)

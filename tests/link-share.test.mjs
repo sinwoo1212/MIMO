@@ -44,6 +44,16 @@ test('rapid taps coalesce; success cannot send the same message again', async ()
   assert.deepEqual(h.sent[0], ['room', '같이 가자!\nhttps://example.com/', 'identity-1', { url: draft.url, title: draft.title, note: '같이 가자!', tags: [draft.tag] }]);
   assert.equal(h.saved[0].tag, draft.tag);
 });
+test('a group link goes to the selected room and has its own retry identity', async () => {
+  const h = harness();
+  const { friendId, ...content } = draft;
+  await h.sender.send({ ...content, roomId: 'group-room' });
+  await h.sender.send({ ...content, roomId: 'group-room' });
+  await h.sender.send({ ...content, friendId });
+  assert.deepEqual(h.sent.map(([room, , id]) => [room, id]), [
+    ['group-room', 'identity-1'], ['room', 'identity-2'],
+  ]);
+});
 test('ambiguous server failure retries with the same id even after editing then restoring memo', async () => {
   let fail = true;
   const calls = [];
