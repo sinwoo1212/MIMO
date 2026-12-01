@@ -2,7 +2,12 @@ import { isNaverFallbackTitle, isNaverPreviewPage, linkSource, previewThumbnail,
 import { validScreenshot, screenshotMemory, screenshotUrl, type Screenshot } from './screenshot.ts';
 import { isShareTag, type ShareTag } from './linkTags.ts';
 
-export type SavedLink = { id: string; url: string; title: string; source: string; createdAt: string; thumbnailUrl?: string; note?: string; tags?: ShareTag[]; screenshot?: Screenshot };
+export type SavedLink = { id: string; url: string; title: string; source: string; createdAt: string; thumbnailUrl?: string; note?: string; tags?: ShareTag[]; screenshot?: Screenshot; savedBy?: string };
+
+// Older local screenshot records only identify the account in the Storage path.
+export function visibleToAccount(link: SavedLink, userId?: string) {
+  return !link.screenshot || (link.savedBy ?? link.screenshot.path.split('/')[0]) === userId;
+}
 export type Profile = { displayName: string };
 export type AppData = {
   version: 1;

@@ -16,6 +16,8 @@ import { analyzeScreenshot, uploadScreenshot } from '../data/screenshotService';
 import { shareTags, type ShareTag } from '../data/linkTags';
 import { useFriends } from '../friends/FriendProvider';
 import { MemoryPhoto, MemoryScreen } from './components';
+import { ImagePlaceEditor } from './ImagePlaceEditor';
+import { confirmPlace, type PlaceCandidate, type PlaceFields } from '../data/imagePlace';
 
 export function ScreenshotDraft({ initial, incomingUri }: { initial?: Screenshot; incomingUri?: string }) {
   const { session } = useAuth();
@@ -33,6 +35,10 @@ export function ScreenshotDraft({ initial, incomingUri }: { initial?: Screenshot
   const [fileId, setFileId] = useState(() => randomUUID());
   const uploaded = !!path;
   const [analysis, setAnalysis] = useState<ScreenshotAnalysis>(initial ?? { title: '', description: '', keywords: [], text: '' });
+  const dirty = useRef(new Set<keyof ScreenshotAnalysis>(initial ? ['title', 'description', 'keywords', 'text'] : []));
+  const [candidates, setCandidates] = useState<PlaceCandidate[]>();
+  const [place, setPlace] = useState<PlaceFields | undefined>(initial?.place);
+  const selectedCandidate = useRef<PlaceCandidate | undefined>(undefined);
   const [friend, setFriend] = useState('');
   const [keywordInput, setKeywordInput] = useState(initial?.keywords.join(', ') ?? '');
   const [tag, setTag] = useState<ShareTag>('재미있어');
@@ -71,16 +77,26 @@ export function ScreenshotDraft({ initial, incomingUri }: { initial?: Screenshot
     setUri(result.uri); setPath(''); setFileId(randomUUID());
     setAnalysis({ title: '', description: '', keywords: [], text: '' });
     setKeywordInput('');
+    dirty.current.clear(); setCandidates(undefined); setPlace(undefined); selectedCandidate.current = undefined;
   }); }
   function analyze() { void run('AI 분석 중…', async () => {
     const savedPath = await ensureUpload(); setBusy('AI 분석 중…');
     const result = await analyzeScreenshot(savedPath);
-    setAnalysis(result); trace('analysis.apply'); setKeywordInput(result.keywords.join(', ')); setStatus('추천 내용을 확인하고 수정해 주세요.');
+    setAnalysis(current => ({
+      title: dirty.current.has('title') ? current.title : result.title,
+      description: dirty.current.has('description') ? current.description : result.description,
+      text: dirty.current.has('text') ? current.text : result.text,
+      keywords: result.keywords,
+    }));
+    if (!dirty.current.has('keywords')) setKeywordInput(result.keywords.join(', '));
+    setCandidates(result.place_candidates);
+    trace('analysis.apply'); setStatus('추천 내용을 확인하고 수정해 주세요.');
   }); }
   function save(send: boolean) { void run(send ? '공유 중…' : '저장 중…', async () => {
     const savedPath = await ensureUpload();
     setBusy('기억 저장 중…');
-    const screenshot: Screenshot = { ...analysis, keywords: keywordInput.split(',').map(k => k.trim()).filter(Boolean).slice(0, 30).map(k => k.slice(0, 80)), title: analysis.title.trim(), path: savedPath };
+    const confirmed = place && confirmPlace(place);
+    const screenshot: Screenshot = { description: analysis.description, text: analysis.text, keywords: keywordInput.split(',').map(k => k.trim()).filter(Boolean).slice(0, 30).map(k => k.slice(0, 80)), title: analysis.title.trim(), path: savedPath, ...(confirmed && { place: confirmed }) };
     await app.saveScreenshot(screenshot, send ? tag : undefined);
     if (!send) { setStatus('기억에 저장했어요. 검색에서 찾을 수 있어요.'); return; }
     if (!friend) throw new Error('기억은 저장됐어요. 받을 친구를 선택해 주세요.');
@@ -94,7 +110,9 @@ export function ScreenshotDraft({ initial, incomingUri }: { initial?: Screenshot
     void chats.refresh(); lock.current = false; router.replace({ pathname: '/chat/[id]', params: { id: room.id } });
   }); }
   const disabled = !!busy;
-  const change = <K extends keyof ScreenshotAnalysis>(key: K, value: ScreenshotAnalysis[K]) => setAnalysis(current => ({ ...current, [key]: value }));
+  const change = <K extends keyof ScreenshotAnalysis>(key: K, value: ScreenshotAnalysis[K]) => {
+    dirty.current.add(key); setAnalysis(current => ({ ...current, [key]: value }));
+  };
   return <MemoryScreen title="스크린샷 기억" onBack={() => { if (!lock.current) router.canGoBack() ? router.back() : router.replace('/home'); }}>
     <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 24, gap: 16 }}>
       {uri ? <Image source={uri} contentFit="contain" style={{ height: 300 }} /> : uploaded ? <MemoryPhoto url={screenshotThumbnail(path)} contain style={{ height: 300 }} /> : null}
@@ -106,7 +124,17 @@ export function ScreenshotDraft({ initial, incomingUri }: { initial?: Screenshot
       <AppText>설명</AppText>
       <TextInput accessibilityLabel="스크린샷 설명" value={analysis.description} onChangeText={v => change('description', v)} multiline maxLength={1000} editable={!disabled} style={{ backgroundColor: 'white', padding: 14, minHeight: 90 }} />
       <AppText>검색 키워드 (쉼표로 구분)</AppText>
-      <TextInput accessibilityLabel="검색 키워드" value={keywordInput} onChangeText={setKeywordInput} maxLength={2458} editable={!disabled} style={{ backgroundColor: 'white', padding: 14 }} />
+      <TextInput accessibilityLabel="검색 키워드" value={keywordInput} onChangeText={v => { dirty.current.add('keywords'); setKeywordInput(v); }} maxLength={2458} editable={!disabled} style={{ backgroundColor: 'white', padding: 14 }} />
+      <ImagePlaceEditor candidates={candidates ?? []} analyzed={!!candidates} place={place} disabled={disabled}
+        onChange={value => { if (!value) selectedCandidate.current = undefined; setPlace(value); }}
+        onSelect={p => { selectedCandidate.current = p; setPlace(p); }}
+        onExclude={p => {
+          setCandidates(items => items?.filter(item => item !== p));
+          const selected = selectedCandidate.current;
+          if (selected && selected.name === p.name && selected.region === p.region && selected.address === p.address) {
+            selectedCandidate.current = undefined; setPlace(undefined);
+          }
+        }} />
       {!!analysis.text && <View><AppText>이미지에서 읽은 텍스트 · 검색에 사용돼요</AppText><TextInput accessibilityLabel="이미지에서 읽은 텍스트" value={analysis.text} onChangeText={v => change('text', v)} multiline maxLength={12000} editable={!disabled} style={{ backgroundColor: 'white', padding: 14 }} /></View>}
       {!!busy && <AppText accessibilityLiveRegion="polite">{busy}</AppText>}
       {!!error && <AppText accessibilityRole="alert">{error}</AppText>}

@@ -1,7 +1,7 @@
 import { inspectPhoto, photoBytes } from './sharePhoto';
 import { trace, failure } from './mediaDiagnostics';
 import { supabase } from '../auth/supabaseClient';
-import { screenshotBucket, screenshotPath, validAnalysis, type ScreenshotAnalysis } from './screenshot';
+import { screenshotBucket, screenshotPath, parseImageAnalysis } from './screenshot';
 
 async function bounded<T>(work: Promise<T>, milliseconds = 60000): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -31,7 +31,7 @@ export async function uploadScreenshot(uri: string, owner: string, id: string) {
   trace('screenshot.upload.ok');
   return path;
 }
-export async function analyzeScreenshot(path: string): Promise<ScreenshotAnalysis> {
+export async function analyzeScreenshot(path: string) {
   if (!supabase) throw new Error('로그인이 필요해요.');
   trace('analysis.invoke');
   const { data, error } = await supabase.functions.invoke('analyze-screenshot', { body: { path }, timeout: 60000 });
@@ -40,8 +40,9 @@ export async function analyzeScreenshot(path: string): Promise<ScreenshotAnalysi
     const body = await response?.json?.().catch(() => null);
     throw failure('analysis.invoke', {status: response?.status, message: body?.error ?? error.name, code: body?.code});
   }
-  if (!validAnalysis(data)) throw new Error('AI 분석에 실패했어요. 다시 분석하거나 직접 작성해 주세요.');
-  return data;
+  const result = parseImageAnalysis(data);
+  if (!result) throw failure('analysis.invoke', { code: 'invalid_analysis', message: 'AI 분석 응답 형식을 확인해 주세요.' });
+  return result;
 }
 export async function screenshotImageUrl(path: string) {
   if (!supabase) throw new Error('로그인이 필요해요.');
