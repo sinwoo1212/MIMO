@@ -47,6 +47,7 @@ for (const method of ['pick', 'peek', 'acknowledge']) {
   assert.match(methods, new RegExp('public final void ' + method + '\\('), method + ' must return JVM void for TurboModule Promise interop');
 }
 console.log('PASS: Android photo share bridge methods use JVM void signatures.');
-execFileSync(java,['-cp',[classes,stdlib].join(delimiter),'com.mimo.app.OverlayLinkDraftTestKt'],{encoding:'utf8',windowsHide:true,stdio:'inherit',timeout:10000});
+const json = artifact('org.json', 'json');
+execFileSync(java,['-cp',[classes,stdlib,json].filter(Boolean).join(delimiter),'com.mimo.app.OverlayLinkDraftTestKt'],{encoding:'utf8',windowsHide:true,stdio:'inherit',timeout:10000});
 console.log('PASS: Kotlin compile of native overlay, bridge, receiver, encrypted session store, API and copy detector against installed Android/RN APIs.');
 console.log('LIMIT: MainActivity is a type stub; APK packaging/resources and actual overlay/device behavior require a full Android build.');

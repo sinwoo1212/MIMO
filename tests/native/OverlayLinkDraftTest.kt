@@ -83,6 +83,51 @@ fun main() {
   val article = listOf(CopyPopupNode(0, null), CopyPopupNode(1, 0), CopyPopupNode(2, 1, naver),
     CopyPopupNode(3, 0), CopyPopupNode(4, 3, "닫기", clickable = true)) + (5..40).map { CopyPopupNode(it, 0, "본문 $it") }
   check(!isCopyPopup(article))
+  val product = URI("https://www.musinsa.com/products/996177")
+  val smartStore = URI("https://smartstore.naver.com/main/products/45604444705")
+  val coupangShort = URI("https://link.coupang.com/a/gs6sekkGrs")
+  val productImage = "https://image.msscdn.net/images/goods_img/20190327/996177/996177_500.jpg"
+  val productHead = """<head><meta property="og:title" content="Crew neck | MUSINSA"><meta property="og:image" content="$productImage"></head>"""
+  check(OverlayLinkPreview.parsePreview(productHead, product) { it } == OverlayNaverPreview("Crew neck", productImage))
+  val ringUrl = URI("https://smartstore.naver.com/jrosa/products/2442954911")
+  val ringTitle = "14k 할로우 컷팅 반지 가드링 실반지 : 제이로사"
+  val ringImage = "https://shop-phinf.pstatic.net/20240925_155/1727236470913m4PQ3_JPEG/1798405050282408_1730230803.jpg?type=o1000"
+  val ringHead = "<head>" + " ".repeat(500) + """<meta property="og:title" content="$ringTitle"><meta property="og:image" content="$ringImage">"""
+  var reads = 0
+  val slowPage = object : java.io.Reader() {
+    override fun read(buffer: CharArray, offset: Int, length: Int): Int {
+      check(reads++ == 0) { "Product preview should stop before reading the rest of the page" }
+      ringHead.toCharArray(buffer, offset)
+      return ringHead.length
+    }
+    override fun close() = Unit
+  }
+  OverlayLinkPreview.readPage(slowPage, Long.MAX_VALUE, false) { html ->
+    OverlayLinkPreview.parsePreview(html, ringUrl) { it } == OverlayNaverPreview(ringTitle, ringImage)
+  }
+  check(reads == 1)
+  val necklaceUrl = URI("https://smartstore.naver.com/lovelyplay/products/8158675743")
+  val necklaceTitle = "은목걸이 줄 눈꽃 이태리 체인 김고은목걸이 팡파르 : 미녀놀이터"
+  val necklacePhoto = "https://shop-phinf.pstatic.net/20260601_28/1780301513338MKlUU_PNG/8337652144711948_492859931.png?type=o1000"
+  check(OverlayProductPreview.isNaverStoreProduct(necklaceUrl))
+  check(!OverlayProductPreview.isNaverStoreProduct(URI("https://search.shopping.naver.com/catalog/8158675743")))
+  check(!OverlayProductPreview.isNaverStoreProduct(URI("https://smartstore.naver.com.example.com/lovelyplay/products/8158675743")))
+  val necklaceHead = """<head><meta property="og:title" content="$necklaceTitle"><meta property="og:image" content="$necklacePhoto"></head>"""
+  check(OverlayLinkPreview.parsePreview(necklaceHead, necklaceUrl) { it } == OverlayNaverPreview(necklaceTitle, necklacePhoto))
+  check(OverlayLinkPreview.parsePreview(productHead.replace("</head>", "<link rel=\"canonical\" href=\"/\"></head>"), product) { it } == null)
+  check(OverlayLinkPreview.parsePreview(productHead.replace("image.msscdn.net", "image.msscdn.net.example.org"), product) { it } == OverlayNaverPreview("Crew neck", null))
+  check(OverlayLinkPreview.nextPage("""<meta property="og:url" content="$smartStore">""", URI(naverShort)) { it } == smartStore)
+  check(OverlayLinkPreview.nextPage("""<meta property="og:url" content="$smartStore">""", coupangShort) { it } == null)
+  check(OverlayLinks.sharedLink("쿠팡을 추천합니다!\n공유 상품명\n$coupangShort")?.title == "공유 상품명")
+  if (runCatching { Class.forName("org.json.JSONObject") }.isSuccess) {
+    val ld = """<head><meta property="og:title" content="MUSINSA"></head><body><script type="application/ld+json">
+      [{"@graph":[{"@type":"Product","url":"/products/123","name":"Recommended"},
+      {"@type":"Product","url":"$product","name":"Crew neck","image":[{"contentUrl":"$productImage"}]}]}]
+      </script></body>"""
+    check(OverlayLinkPreview.parsePreview(ld, product) { it } == OverlayNaverPreview("Crew neck", productImage))
+    println("PASS: Android JSON-LD product identity and image fallback.")
+  }
+  println("PASS: Android shopping URL handling, Open Graph preview, and shared title.")
   val gate = CopyPopupGate()
   check(gate.shouldHandle("naver:12")); gate.markHandled("naver:12")
   check(!gate.shouldHandle("naver:12")) // Repeated content events / returning from overlay.

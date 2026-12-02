@@ -1,6 +1,7 @@
 import { isNaverFallbackTitle, isNaverPreviewPage, linkSource, previewThumbnail, type LinkMetadata } from './linkMetadata.ts';
 import { validScreenshot, screenshotMemory, screenshotUrl, type Screenshot } from './screenshot.ts';
 import { isShareTag, type ShareTag } from './linkTags.ts';
+import { productSource, productTitle } from './productPreview.ts';
 
 export type SavedLink = { id: string; url: string; title: string; source: string; createdAt: string; thumbnailUrl?: string; note?: string; tags?: ShareTag[]; screenshot?: Screenshot; savedBy?: string };
 
@@ -53,6 +54,16 @@ export function refreshSavedNaverPreview(existing: SavedLink, title: string, met
   const thumbnailUrl = previewThumbnail(metadata?.thumbnailUrl);
   if (!name && (!thumbnailUrl || thumbnailUrl === existing.thumbnailUrl)) return existing;
   return { ...existing, title: name ?? existing.title, ...(thumbnailUrl ? { thumbnailUrl } : {}) };
+}
+
+export function refreshSavedLinkPreview(existing: SavedLink, title: string, metadata?: LinkMetadata): SavedLink {
+  const url = new URL(existing.url);
+  if (!productSource(url) && url.hostname !== 'naver.me') return refreshSavedNaverPreview(existing, title, metadata);
+  const fallbackTitle = !productTitle(existing.title, url) || isNaverFallbackTitle(existing.url, existing.title);
+  const name = fallbackTitle ? productTitle(title, url) ?? productTitle(metadata?.title, url) : undefined;
+  const image = previewThumbnail(existing.thumbnailUrl) ? undefined : previewThumbnail(metadata?.thumbnailUrl);
+  if (!name && !image) return existing;
+  return { ...existing, ...(name ? { title: name } : {}), ...(image ? { thumbnailUrl: image } : {}) };
 }
 
 export function searchLinks(links: SavedLink[], query: string): SavedLink[] {

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
-import { createLink, emptyData, refreshSavedNaverPreview, visibleToAccount, type AppData, type Conversation, type Friend, type Notice } from './model';
+import { createLink, emptyData, refreshSavedLinkPreview, visibleToAccount, type AppData, type Conversation, type Friend, type Notice } from './model';
 import { useAuth } from '../auth/AuthProvider';
 import { createRepository } from './repository';
 import { storage } from './storage';
@@ -45,7 +45,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       setData(await repository.update(current => {
         const existing = current.links.find(link => link.url === url);
-        const refreshed = existing && refreshSavedNaverPreview(existing, title, metadata);
+        const refreshed = existing && refreshSavedLinkPreview(existing, title, metadata);
         if (refreshed && refreshed !== existing) {
           const updated = tag ? mergeSharedLink(refreshed, tag, note ?? refreshed.note ?? '') : refreshed;
           return { ...current, links: current.links.map(link => link === existing ? updated : link) };
@@ -58,7 +58,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       setData(await repository.update(current => {
         const existing = current.links.find(link => link.url === url);
         if (existing) {
-          const updated = mergeSharedLink(refreshSavedNaverPreview(existing, title, metadata), tag, note);
+          const updated = mergeSharedLink(refreshSavedLinkPreview(existing, title, metadata), tag, note);
           return { ...current, links: current.links.map(link => link === existing ? updated : link) };
         }
         const link = createLink(url, title, current.links, `${Date.now()}-${Math.random().toString(36).slice(2)}`, new Date().toISOString(), metadata, note);

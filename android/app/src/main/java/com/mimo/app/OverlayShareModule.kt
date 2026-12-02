@@ -19,15 +19,23 @@ internal class OverlayShareModule(private val context: ReactApplicationContext) 
     linkPreviews.shutdownNow()
     super.invalidate()
   }
-  @ReactMethod fun naverLinkPreview(url: String, promise: Promise) {
+  @ReactMethod fun naverLinkPreview(url: String, promise: Promise) { linkPreview(url, promise) }
+  @ReactMethod fun linkPreview(url: String, promise: Promise) {
     linkPreviews.execute {
-      val preview = OverlayLinkPreview.naver(url)
-      promise.resolve(preview?.let {
-        Arguments.createMap().apply {
-          if (it.title != null) putString("title", it.title)
-          if (it.thumbnailUrl != null) putString("thumbnailUrl", it.thumbnailUrl)
+      val preview = OverlayLinkPreview.load(url)
+      fun resolve(browser: OverlayNaverPreview?) {
+        val title = browser?.title ?: preview?.title
+        val image = browser?.thumbnailUrl ?: preview?.thumbnailUrl
+        promise.resolve(if (title == null && image == null) null else Arguments.createMap().apply {
+          if (title != null) putString("title", title)
+          if (image != null) putString("thumbnailUrl", image)
+        })
+      }
+      if ((preview?.title == null || preview.thumbnailUrl == null) && NaverStoreBrowserPreview.supports(url)) {
+        UiThreadUtil.runOnUiThread {
+          NaverStoreBrowserPreview.load(context.currentActivity ?: context, url, ::resolve)
         }
-      })
+      } else resolve(null)
     }
   }
   @ReactMethod fun status(promise: Promise) {
