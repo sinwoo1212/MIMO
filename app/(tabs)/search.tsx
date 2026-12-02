@@ -8,6 +8,8 @@ import { readMessageHistory } from '../../src/chat/sync';
 import type { Message } from '../../src/chat/types';
 import { AppText, Button, EmptyState, Icon, Loading, Screen, Touch } from '../../src/components/ui';
 import { useApp } from '../../src/data/AppProvider';
+import { useKakaoContacts } from '../../src/data/KakaoContactsProvider';
+import { searchKakaoContacts } from '../../src/data/kakaoContacts';
 import { memoryFromShare, searchMemories, sharedMemories, type Memory } from '../../src/data/memorySearch';
 import { Avatar } from '../../src/friends/components';
 import { useFriends } from '../../src/friends/FriendProvider';
@@ -29,6 +31,7 @@ function AccountSearch({ userId }: { userId: string }) {
   const { data, ready, loadError, retry } = useApp();
   const { select } = useMemoryFlow();
   const social = useFriends();
+  const kakao = useKakaoContacts();
   const chats = useChats();
   const [query, setQuery] = useState('');
   const [friendId, setFriendId] = useState<string>();
@@ -73,6 +76,7 @@ function AccountSearch({ userId }: { userId: string }) {
     : [...data.links, ...(received ?? [])].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
   [friend, messages, data.links, received, userId]);
   const results = useMemo(() => searchMemories(memories, query), [memories, query]);
+  const kakaoResults = hasFriendFilter ? [] : searchKakaoContacts(kakao.contacts, query);
   const loading = friend ? !chats.ready || (!!roomId && !activeHistory) : (!ready && !loadError) || (!!userId && !received && !receivedFailed);
   const failed = friend ? activeHistory?.failed || (!roomId && !!chats.error) : !!loadError || receivedFailed;
   const insets = useSafeAreaInsets();
@@ -110,6 +114,19 @@ function AccountSearch({ userId }: { userId: string }) {
             value={query} onChangeText={setQuery} returnKeyType="search" autoCapitalize="none" autoCorrect={false} style={s.input} />
           {!!query && <Touch accessibilityLabel="검색어 지우기" onPress={() => setQuery('')}><AppText style={s.clear}>×</AppText></Touch>}
         </View>
+        {!!kakaoResults.length && <View style={{ gap: 6, marginBottom: 12 }}>
+          <AppText weight="semibold">카카오톡 친구</AppText>
+          {kakaoResults.map(contact => <Touch key={contact.id} style={s.friendRow}
+            accessibilityLabel={contact.name + ' 카카오톡 프로필 상세 열기'} onPress={() => {
+              Keyboard.dismiss();
+              router.push({ pathname: '/kakao-profile/[id]', params: { id: contact.id } });
+            }}>
+            <Avatar profile={contact} size={36} />
+            <View style={s.friendName}><AppText weight="semibold">{contact.name}</AppText>
+              <AppText style={s.caption}>보낸 링크 {contact.sent.length}개</AppText></View>
+          </Touch>)}
+        </View>}
+        {!!kakao.error && <Button title="카카오톡 프로필 다시 불러오기" secondary onPress={() => { void kakao.reload(); }} />}
         {(friend || (!loading && !failed)) && <View style={s.searchStatus}>
           {friend && <Touch accessibilityLabel={`${friend.name} 조건 해제`} hitSlop={{ top: 6, bottom: 6 }}
             onPress={() => selectFriend()} style={s.filter}>
@@ -126,6 +143,7 @@ function AccountSearch({ userId }: { userId: string }) {
         ? <EmptyState title="기억을 불러오지 못했어요.">
           <Button title="다시 시도" secondary onPress={retrySearch} />
         </EmptyState>
+        : kakaoResults.length ? null
         : query.trim() || friend
           ? <EmptyState title={query.trim() ? '검색 결과가 없어요.' : '아직 주고받은 링크가 없어요.'}
             description={query.trim() ? '다른 제목, 메모, 출처나 주소로 검색해 보세요.' : 'MIMO 채팅에 링크를 보내면 여기서 찾을 수 있어요.'} />

@@ -19,6 +19,9 @@ import { chatService, useChats } from "../src/chat/ChatProvider";
 import { newClientId } from "../src/chat/model";
 import { AppText, Touch } from "../src/components/ui";
 import { useApp } from "../src/data/AppProvider";
+import { useKakaoContacts } from "../src/data/KakaoContactsProvider";
+import type { KakaoFriend } from "../src/data/kakaoContacts";
+import { KakaoDeliveryUnknown } from "../src/data/kakaoMessage";
 import { shareToKakao } from "../src/data/kakaoShare";
 import {
   isNaverPreviewPage,
@@ -74,6 +77,7 @@ export default function SaveScreen() {
     shareError,
     memoryShare,
     intent,
+    kakaoContactId,
   } = useLocalSearchParams();
   const { selection } = useMemoryFlow();
   const memory = memoryShare === "1" ? selection?.memory : undefined;
@@ -109,6 +113,7 @@ export default function SaveScreen() {
       }
       shareIntent={intent === "share"}
       copiedLinkIntent={intent === "save"}
+      initialKakaoId={typeof kakaoContactId === "string" ? kakaoContactId : undefined}
     />
   );
 }
@@ -121,6 +126,7 @@ function SaveDraft({
   copiedTitle,
   shareIntent,
   copiedLinkIntent,
+  initialKakaoId,
 }: {
   initialUrl?: string;
   initialError: string;
@@ -129,12 +135,14 @@ function SaveDraft({
   copiedTitle?: string;
   shareIntent: boolean;
   copiedLinkIntent: boolean;
+  initialKakaoId?: string;
 }) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const navigation = useNavigation();
   const app = useApp();
   const social = useFriends();
+  const kakao = useKakaoContacts();
   const chat = useChats();
   const [step, setStep] = useState<Step>(initialUrl ? "friends" : "link");
   const [url, setUrl] = useState(initialUrl ?? "");
@@ -153,6 +161,9 @@ function SaveDraft({
       : undefined,
   );
   const [selectedId, setSelectedId] = useState<string>();
+  const [kakaoId, setKakaoId] = useState(initialKakaoId);
+  const [kakaoFriends, setKakaoFriends] = useState<KakaoFriend[]>();
+  const [kakaoSent, setKakaoSent] = useState(false);
   const [operation, setOperation] = useState<Operation>();
   const [status, setStatus] = useState("");
   const [error, setError] = useState(initialError);
@@ -179,6 +190,8 @@ function SaveDraft({
     });
   const busy = operation !== undefined;
   const selectedFriend = app.friends.find((friend) => friend.id === selectedId);
+  const selectedKakao = kakao.contacts.find((contact) => contact.id === kakaoId);
+  const recipient = selectedKakao ?? selectedFriend;
 
   useEffect(() => {
     if (!initialUrl || initialThumbnail) return;
@@ -264,7 +277,28 @@ function SaveDraft({
     return pending?.url === item.url ? pending.result : item.metadata;
   }
   function send() {
-    if (!selectedFriend || !preview || !tag) return;
+    if (!preview || kakaoSent) return;
+    if (selectedKakao) {
+      void run("send", async () => {
+        let sentId: string | null;
+        try {
+          sentId = await kakao.send(selectedKakao.id, { url: preview.url, title, note, metadata: await metadataFor(preview) });
+        } catch (cause) {
+          if (cause instanceof KakaoDeliveryUnknown) setKakaoSent(true);
+          throw cause;
+        }
+        setKakaoSent(true);
+        if (!sentId) {
+          setStatus("카카오톡으로 보냈어요. 기기에 전송 기록을 저장하지 못했어요.");
+          return;
+        }
+        Keyboard.dismiss();
+        locked.current = false;
+        router.replace({ pathname: "/kakao-profile/[id]", params: { id: selectedKakao.id, sentId } });
+      });
+      return;
+    }
+    if (!selectedFriend || !tag) return;
     void run("send", async () => {
       const roomId = await sender.current!.send({
         friendId: selectedFriend.id,
@@ -278,6 +312,14 @@ function SaveDraft({
       void chat.refresh();
       locked.current = false;
       router.replace({ pathname: "/chat/[id]", params: { id: roomId } });
+    });
+  }
+  function chooseKakaoFriend(friend: KakaoFriend) {
+    void run("share", async () => {
+      await kakao.connect(friend);
+      setSelectedId(undefined);
+      setKakaoId(friend.id);
+      setStep("compose");
     });
   }
   function saveOnly() {
@@ -312,7 +354,7 @@ function SaveDraft({
       setStep(next);
     }
   }
-  const label = recipientLabel(selectedFriend?.name);
+  const label = selectedKakao ? "카카오톡으로 보내기" : recipientLabel(selectedFriend?.name);
 
   return (
     <KeyboardAvoidingView
@@ -425,7 +467,7 @@ function SaveDraft({
                   <Primary
                     label="친구에게 보내기"
                     disabled={busy}
-                    onPress={() => changeStep("friends")}
+                    onPress={() => changeStep(selectedKakao ? "compose" : "friends")}
                   />
                   <Touch disabled={busy} onPress={saveOnly}>
                     <AppText weight="semibold">
@@ -448,7 +490,7 @@ function SaveDraft({
                       disabled: busy,
                     }}
                     disabled={busy}
-                    onPress={() => setSelectedId(friend.id)}
+                    onPress={() => { setKakaoId(undefined); setSelectedId(friend.id); }}
                     style={s.friendRow}
                   >
                     <Avatar profile={friend} size={48} />
@@ -489,9 +531,34 @@ function SaveDraft({
                   </View>
                 )}
               </View>
+              {kakao.contacts.map(contact => (
+                <Touch key={contact.id} accessibilityLabel={contact.name + " 카카오톡"}
+                  accessibilityState={{ selected: kakaoId === contact.id }} disabled={busy}
+                  onPress={() => { setSelectedId(undefined); setKakaoId(contact.id); }} style={s.friendRow}>
+                  <Avatar profile={contact} size={48} />
+                  <View style={s.friendInfo}><AppText weight="semibold">{contact.name}</AppText>
+                    <AppText style={s.caption}>카카오톡 친구</AppText></View>
+                </Touch>
+              ))}
+              <Touch disabled={busy} onPress={() => { void run("share", async () => {
+                const friends = await kakao.list();
+                setKakaoFriends(friends);
+                if (!friends.length) setStatus("보낼 수 있는 카카오톡 친구가 없어요. 상대방의 계정 연결과 동의를 확인해 주세요.");
+              }); }} style={s.secondary}>
+                <AppText weight="semibold" style={s.buttonLabel}>카카오톡 친구 불러오기</AppText>
+              </Touch>
+              {kakaoFriends?.filter(friend => !kakao.contacts.some(contact => contact.id === friend.id)).map(friend => (
+                <Touch key={friend.id} accessibilityLabel={friend.name + " 카카오톡 친구 연결"} disabled={busy}
+                  onPress={() => chooseKakaoFriend(friend)} style={s.friendRow}>
+                  <Avatar profile={friend} size={48} />
+                  <View style={s.friendInfo}><AppText weight="semibold">{friend.name}</AppText>
+                    <AppText style={s.caption}>선택하면 프로필이 저장돼요</AppText></View>
+                </Touch>
+              ))}
+              {!!kakao.error && <Touch disabled={busy} onPress={() => { void kakao.reload(); }}><AppText style={s.error}>{kakao.error} 다시 시도</AppText></Touch>}
               <Primary
                 label={label}
-                disabled={busy || !selectedFriend || !preview}
+                disabled={busy || !recipient || !preview}
                 onPress={() => changeStep("compose")}
               />
               <Touch
@@ -501,7 +568,7 @@ function SaveDraft({
                 style={s.secondary}
               >
                 <AppText weight="semibold" style={s.buttonLabel}>
-                  카카오톡 친구에게 공유
+                  카카오톡 공유창 열기
                 </AppText>
               </Touch>
             </>
@@ -510,30 +577,30 @@ function SaveDraft({
             <>
               <Touch
                 accessibilityLabel={
-                  selectedFriend ? "친구 다시 선택" : "보낼 친구 선택"
+                  recipient ? "친구 다시 선택" : "보낼 친구 선택"
                 }
                 disabled={busy}
                 onPress={() => changeStep("friends")}
                 style={s.recipient}
               >
-                {selectedFriend ? (
+                {recipient ? (
                   <>
                     <View style={s.recipientAvatar}>
-                      <Avatar profile={selectedFriend} size={52} />
+                      <Avatar profile={recipient} size={52} />
                       <AppText
                         weight="medium"
                         numberOfLines={1}
                         style={s.avatarName}
                       >
-                        {selectedFriend.name}
+                        {recipient.name}
                       </AppText>
                     </View>
                     <View style={s.recipientInfo}>
                       <AppText weight="semibold" style={s.friendName}>
-                        {selectedFriend.name}에게 보내요
+                        {recipient.name}에게 보내요
                       </AppText>
                       <AppText style={s.detailCaption}>
-                        선택한 콘텐츠와 함께 전달돼요.
+                        {selectedKakao ? "카카오톡으로 링크와 메모를 보내요." : "선택한 콘텐츠와 함께 전달돼요."}
                       </AppText>
                     </View>
                   </>
@@ -573,7 +640,7 @@ function SaveDraft({
                   </View>
                 </View>
               )}
-              <View style={s.section}>
+              {!selectedKakao && <View style={s.section}>
                 <AppText weight="semibold" style={s.sectionTitle}>
                   태그
                 </AppText>
@@ -600,7 +667,7 @@ function SaveDraft({
                     </Touch>
                   ))}
                 </View>
-              </View>
+              </View>}
               <View style={s.section}>
                 <View style={s.memoHeading}>
                   <AppText weight="semibold" style={s.sectionTitle}>
@@ -628,7 +695,7 @@ function SaveDraft({
               </View>
               <Primary
                 label={operation === "send" ? "보내는 중…" : label}
-                disabled={busy || !tag || !selectedFriend || !preview}
+                disabled={busy || kakaoSent || !recipient || !preview || (!selectedKakao && !tag)}
                 onPress={send}
               />
               {copiedLinkIntent && preview && (

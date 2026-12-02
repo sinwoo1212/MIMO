@@ -13,6 +13,7 @@ export interface AuthService {
   updateNickname?(nickname: string): Promise<void>;
   beginKakaoLink?(userId: string, attempt: string, redirectTo: string): Promise<string>;
   completeKakaoLink?(userId: string, attempt: string, code?: string, callbackError?: string): Promise<Session>;
+  disconnectKakao?(userId: string): Promise<Session>;
   subscribe?(listener: (session: Session | null) => void): () => void;
   setForeground?(active: boolean): void;
 }

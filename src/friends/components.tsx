@@ -6,13 +6,13 @@ import { AppText, Icon, Loading, Touch } from '../components/ui';
 import { colors } from '../theme';
 import type { FriendProfile } from './types';
 
-export function Avatar({ profile, size = 52 }: { profile: FriendProfile; size?: number }) {
+export function Avatar({ profile, size = 52 }: { profile: Pick<FriendProfile, 'id' | 'name' | 'avatarUrl'> & { username?: string }; size?: number }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const url = profile.avatarUrl?.startsWith('https://') ? profile.avatarUrl : null;
   return <View accessibilityLabel={`${profile.name} 프로필 사진`} style={[s.avatar, { width: size, height: size, borderRadius: size / 2 }]}>
     {url && failedUrl !== url
       ? <Image source={{ uri: url }} recyclingKey={`${profile.id}:${url}`} style={StyleSheet.absoluteFill} contentFit="cover" onError={() => setFailedUrl(url)} />
-      : <AppText weight="semibold" style={{ fontSize: size * 0.34, lineHeight: size * 0.5 }}>{Array.from(profile.name || profile.username)[0] || '?'}</AppText>}
+      : <AppText weight="semibold" style={{ fontSize: size * 0.34, lineHeight: size * 0.5 }}>{Array.from(profile.name || profile.username || '')[0] || '?'}</AppText>}
   </View>;
 }
 

@@ -5,6 +5,7 @@ import { useCallback, useState } from "react";
 import { Stack } from "expo-router";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { AppProvider, useApp } from "../src/data/AppProvider";
+import { KakaoContactsProvider } from "../src/data/KakaoContactsProvider";
 import { Pressable, StatusBar, Text } from "react-native";
 import { colors } from "../src/theme";
 import { AuthProvider, useAuth } from "../src/auth/AuthProvider";
@@ -27,8 +28,9 @@ export const unstable_settings = { anchor: "(tabs)" };
 
 function Routes() {
   const auth = useAuth();
-  return <MemoryFlowProvider key={auth.session?.userId ?? 'signed-out'}><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
+  return <KakaoContactsProvider><MemoryFlowProvider key={auth.session?.userId ?? 'signed-out'}><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
     <Stack.Screen name="index" />
+    <Stack.Screen name="shared-link" />
     <Stack.Protected guard={!auth.session}>
       <Stack.Screen name="(auth)" />
     </Stack.Protected>
@@ -40,13 +42,14 @@ function Routes() {
       <Stack.Screen name="invite" options={{ presentation: 'transparentModal', animation: 'fade', contentStyle: { backgroundColor: 'transparent' } }} />
       <Stack.Screen name="notifications" />
       <Stack.Screen name="kakao-link/[attempt]" />
+      <Stack.Screen name="kakao-profile/[id]" />
       <Stack.Screen name="chat/[id]" />
       <Stack.Screen name="memory" />
       <Stack.Screen name="schedule/date" />
       <Stack.Screen name="schedule/hours" />
       <Stack.Screen name="schedule/[id]" />
     </Stack.Protected>
-  </Stack></MemoryFlowProvider>;
+  </Stack></MemoryFlowProvider></KakaoContactsProvider>;
 }
 function Startup({
   prepared,

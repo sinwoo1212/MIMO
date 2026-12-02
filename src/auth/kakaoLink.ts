@@ -8,12 +8,14 @@ type Storage = {
 };
 type PendingLink = { userId: string; attempt: string; flowId: string; expiresAt: number };
 const pendingKey = 'mimo-kakao-link';
+export const kakaoTokenKey = (userId: string, identityId: string) => 'mimo-kakao-access.' + userId + '.' + identityId;
 const expired = '카카오 연결 요청이 만료됐어요. MY에서 다시 연결해 주세요.';
 
 export function createKakaoLinking(client: SupabaseClient, storage: Storage, now = Date.now) {
   async function requireSession(userId: string) {
     const { data, error } = await client.auth.getSession();
     if (error || data.session?.user.id !== userId) throw new Error('MIMO에 다시 로그인해 주세요.');
+    return data.session;
   }
 
   return {
@@ -46,10 +48,29 @@ export function createKakaoLinking(client: SupabaseClient, storage: Storage, now
 
       const { data, error } = await client.auth.exchangeCodeForSession(code, { flowId: pending.flowId });
       if (error?.code === 'identity_already_exists') throw new Error('이미 다른 MIMO 계정에 연결된 카카오 계정이에요.');
-      if (error || !data.session || data.user?.id !== userId || !data.user.identities?.some(identity => identity.provider === 'kakao')) {
+      const identity = data.user?.identities?.find(item => item.provider === 'kakao');
+      if (error || !data.session || data.user?.id !== userId || !identity) {
         throw new Error('카카오 연결을 확인하지 못했어요. MY에서 다시 시도해 주세요.');
       }
+      if (identity.identity_id && data.session.provider_token) {
+        await storage.setItem(kakaoTokenKey(userId, identity.identity_id), data.session.provider_token);
+      }
       return mapSession(data.session, data.user);
+    },
+    async disconnectKakao(userId: string) {
+      const session = await requireSession(userId);
+      const { data, error } = await client.auth.getUser(session.access_token);
+      const identities = data.user?.identities ?? [];
+      if (error || data.user?.id !== userId || !identities.some(identity => identity.provider === 'email')) {
+        throw new Error('MIMO 아이디로 로그인할 수 있는 계정에서 카카오 연결을 해제해 주세요.');
+      }
+      const identity = identities.find(item => item.provider === 'kakao');
+      if (!identity) throw new Error('연결된 카카오 계정을 찾지 못했어요.');
+      await requireSession(userId);
+      const result = await client.auth.unlinkIdentity(identity);
+      if (result.error) throw new Error('카카오 계정 연결을 해제하지 못했어요.');
+      await storage.removeItem(kakaoTokenKey(userId, identity.identity_id));
+      return mapSession(session, { ...data.user, identities: identities.filter(item => item !== identity) });
     },
   };
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createKakaoLinking } from '../src/auth/kakaoLink.ts';
+import { createKakaoLinking, kakaoTokenKey } from '../src/auth/kakaoLink.ts';
 
 const userId = 'mimo-user';
 const attempt = 'first-attempt';
@@ -8,7 +8,7 @@ const redirectTo = 'mimo://kakao-link/' + attempt;
 const authorizeUrl = 'https://kauth.kakao.com/oauth/authorize';
 const flowId = 'flow-12345678';
 const code = 'authorization-code';
-const user = { id: userId, identities: [{ provider: 'kakao' }] };
+const user = { id: userId, identities: [{ provider: 'kakao', identity_id: 'kakao-identity' }] };
 
 function fixture() {
   const records = new Map();
@@ -26,19 +26,20 @@ function fixture() {
     },
     async exchangeCodeForSession(...input) {
       calls.push(input);
-      return { data: { user, session: { user, expires_at: 2_000_000_000 } }, error: null };
+      return { data: { user, session: { user, expires_at: 2_000_000_000, provider_token: 'provider-token' } }, error: null };
     },
   } };
-  return { calls, client, linking: createKakaoLinking(client, storage) };
+  return { calls, client, records, linking: createKakaoLinking(client, storage) };
 }
 
 test('Kakao identity linking requests messaging consent and keeps the signed-in MIMO identity', async () => {
-  const { calls, linking } = fixture();
+  const { calls, linking, records } = fixture();
   assert.equal(await linking.beginKakaoLink(userId, attempt, redirectTo), authorizeUrl);
   assert.deepEqual(calls[0], { provider: 'kakao', options: { redirectTo, skipBrowserRedirect: true, scopes: 'friends,talk_message' } });
   const result = await linking.completeKakaoLink(userId, attempt, code);
   assert.equal(result.userId, userId);
   assert.equal(result.kakaoLinked, true);
+  assert.equal(records.get(kakaoTokenKey(userId, 'kakao-identity')), 'provider-token');
   assert.deepEqual(calls[1], [code, { flowId }]);
   await assert.rejects(linking.completeKakaoLink(userId, attempt, code), /만료/);
   assert.equal(calls.length, 2);
