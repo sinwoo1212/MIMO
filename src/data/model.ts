@@ -1,8 +1,14 @@
 import { isNaverFallbackTitle, isNaverPreviewPage, linkSource, previewThumbnail, type LinkMetadata } from './linkMetadata.ts';
+import { validScreenshot, screenshotMemory, screenshotUrl, type Screenshot } from './screenshot.ts';
 import { isShareTag, type ShareTag } from './linkTags.ts';
 import { productSource, productTitle } from './productPreview.ts';
 
-export type SavedLink = { id: string; url: string; title: string; source: string; createdAt: string; thumbnailUrl?: string; note?: string; tags?: ShareTag[] };
+export type SavedLink = { id: string; url: string; title: string; source: string; createdAt: string; thumbnailUrl?: string; note?: string; tags?: ShareTag[]; screenshot?: Screenshot; savedBy?: string };
+
+// Older local screenshot records only identify the account in the Storage path.
+export function visibleToAccount(link: SavedLink, userId?: string) {
+  return !link.screenshot || (link.savedBy ?? link.screenshot.path.split('/')[0]) === userId;
+}
 export type Profile = { displayName: string };
 export type AppData = {
   version: 1;
@@ -82,8 +88,12 @@ export function parseData(raw: string | null): AppData {
         (link.tags !== undefined && (!Array.isArray(link.tags) || !link.tags.every(isShareTag)))) {
       throw new Error('저장된 링크를 읽을 수 없어요.');
     }
-    const url = normalizeUrl(link.url);
     ids.add(link.id);
+    if (link.screenshot !== undefined) {
+      if (!validScreenshot(link.screenshot) || link.url !== screenshotUrl(link.screenshot.path)) throw new Error('스크린샷 정보를 읽을 수 없어요.');
+      return { ...link, ...screenshotMemory(link.screenshot, link.id, link.createdAt) };
+    }
+    const url = normalizeUrl(link.url);
     const { thumbnailUrl, ...stored } = link;
     const image = previewThumbnail(thumbnailUrl);
     return { ...stored, source: linkSource(new URL(url)), ...(image ? { thumbnailUrl: image } : {}) };

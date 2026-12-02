@@ -12,7 +12,8 @@ export function shareBody(url: string, note: string) {
   if (body.length > 4000) throw new Error('링크와 메모를 4000자 이내로 줄여 주세요.');
   return body;
 }
-export type ShareDraft = { friendId: string; url: string; title: string; note: string; tag?: ShareTag; metadata?: LinkMetadata };
+export type ShareTarget = { friendId: string; roomId?: never } | { roomId: string; friendId?: never };
+export type ShareDraft = ShareTarget & { url: string; title: string; note: string; tag?: ShareTag; metadata?: LinkMetadata };
 type Dependencies = {
   roomFor(friendId: string): Promise<string | undefined>;
   save(draft: ShareDraft & { tag: ShareTag }): Promise<void>;
@@ -28,11 +29,11 @@ export function createLinkSender(deps: Dependencies) {
     send(draft: ShareDraft): Promise<string> {
       if (inFlight) return inFlight;
       const work = async () => {
-        if (!draft.friendId) throw new Error('받을 친구를 선택해 주세요.');
+        if (!draft.friendId && !draft.roomId) throw new Error('받는 사람을 선택해 주세요.');
         if (!isShareTag(draft.tag)) throw new Error('태그를 하나 선택해 주세요.');
         const body = shareBody(draft.url, draft.note);
-        const roomId = await deps.roomFor(draft.friendId);
-        if (!roomId) throw new Error('친구의 채팅방을 찾을 수 없어요. 잠시 후 다시 시도해 주세요.');
+        const roomId = draft.roomId ?? (draft.friendId ? await deps.roomFor(draft.friendId) : undefined);
+        if (!roomId) throw new Error('채팅방을 찾을 수 없어요. 잠시 후 다시 시도해 주세요.');
         const link: MessageLink = {
           url: normalizeUrl(draft.url), title: (draft.title.trim() || draft.metadata?.title?.trim() || linkSource(new URL(draft.url))).slice(0, 120),
           note: draft.note.trim(), tags: [draft.tag],

@@ -1,3 +1,4 @@
+import { failure, trace } from '../data/mediaDiagnostics.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Chat, Message, MessageLink, MessagePhoto, RecentSharedMemory, SharedMemoryRow } from './types.ts';
 
@@ -20,10 +21,15 @@ export class ChatLeaveError extends Error {
 }
 
 export function createChatService(client: SupabaseClient | null) {
-  async function rpc<T>(name: string, args?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  async function rpc<T>(name: string, args?: Record<string, unknown>, signal?: AbortSignal, fallback?: string): Promise<T> {
     if (!client) throw new Error('로그인 후 다시 시도해주세요.');
+    const media = name === 'send_mimo_photo' || name === 'send_mimo_screenshot';
+    if (media) trace(name);
     const request = client.rpc(name, args);
-    const { data, error } = await (signal ? request.abortSignal(signal) : request);
+    const { data, error, status } = await (signal ? request.abortSignal(signal) : request);
+    if (media && (error || !data)) throw failure(name, { ...error, status });
+    if (media) trace(name + '.ok');
+    if (fallback && error?.code === 'PGRST202') return rpc<T>(fallback, args, signal);
     // Keep the diagnostic code without displaying raw database details or hints.
     // Other chat RPCs retain their existing error messages and behavior.
     if (error && name === 'leave_mimo_chat') throw new ChatLeaveError(error.code);
@@ -33,9 +39,11 @@ export function createChatService(client: SupabaseClient | null) {
     return data as T;
   }
   return {
-    list: (signal?: AbortSignal) => rpc<Chat[]>('get_mimo_chats', undefined, signal),
-    async leave(roomId: string) {
-      const saved = await rpc<boolean>('leave_mimo_chat', { chat_id: roomId });
+    list: (signal?: AbortSignal) => rpc<Chat[]>('get_mimo_chat_list', undefined, signal, 'get_mimo_chats'),
+    start: (friendIds: string[], requestId: string) =>
+      rpc<string>('start_mimo_chat', { friend_ids: friendIds, request_id: requestId }),
+    async leave(roomId: string, group = false) {
+      const saved = await rpc<boolean>(group ? 'leave_mimo_group_chat' : 'leave_mimo_chat', { chat_id: roomId });
       if (saved !== true) throw new Error('채팅방 나가기를 확인하지 못했어요. 다시 시도해주세요.');
     },
     messages: (roomId: string, cursor: { before?: number; after?: number } = {}, signal?: AbortSignal) =>
@@ -47,6 +55,12 @@ export function createChatService(client: SupabaseClient | null) {
     read: (roomId: string, seq: number, signal?: AbortSignal) => rpc<void>('read_mimo_chat', { chat_id: roomId, through_seq: seq }, signal),
     sendLink: (roomId: string, body: string, clientId: string, link: MessageLink) =>
       rpc<Message>('send_mimo_link', { chat_id: roomId, message_body: body, dedupe_id: clientId, link_data: link }),
+    async sendScreenshot(roomId: string, clientId: string, image: MessageLink) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30000);
+      try { return await rpc<Message>('send_mimo_screenshot', { chat_id: roomId, dedupe_id: clientId, image_data: image }, controller.signal); }
+      finally { clearTimeout(timer); }
+    },
     sendPhoto: (roomId: string, clientId: string, photo: MessagePhoto) =>
       rpc<Message>('send_mimo_photo', { chat_id: roomId, dedupe_id: clientId, photo_data: photo }),
     async receivedMemories(signal: AbortSignal): Promise<SharedMemoryRow[]> {

@@ -19,7 +19,7 @@ export function IncomingLink({ signedIn }: { signedIn: boolean }) {
   const pathname = usePathname();
   const { shareRequest } = useGlobalSearchParams<{ shareRequest?: string }>();
   const authPaths = ['/', '/login', '/signup', '/verify-email', '/welcome', '/introduction', '/help'];
-  const canOpen = signedIn && navigationReady && !authPaths.includes(pathname) && pathname !== '/save';
+  const canOpen = signedIn && navigationReady && !authPaths.includes(pathname) && pathname !== '/save' && pathname !== '/screenshot';
   const [pending, setPending] = useState<PendingShare>();
   const opening = useRef<string>(undefined);
 

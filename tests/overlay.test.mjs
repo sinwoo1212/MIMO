@@ -54,6 +54,20 @@ test('friend/tag/memo survive returning to friend selection, failure and retry; 
   s.el('send').onclick();const sends=s.messages.filter(item=>item.type==='send');assert.deepEqual(sends[0],sends[1]);
   assert.deepEqual(sends[0],{type:'send',friendId:'minsu',url:'https://example.com/',tag:'가고 싶어',note:'같이 가자!',title:''});
 });
+test('native link sharing lists a group and sends its room ID', () => {
+  const s = ready();
+  s.receive('friends', { friends: [...friends, { id: 'group:room', roomId: 'room', name: '주말 모임', memberCount: 3 }] });
+  const group = s.el('friends').children[2];
+  assert.equal(group.children[1].textContent, '주말 모임그룹 채팅 · 3명');
+  group.onclick();
+  assert.equal(s.el('send').textContent, '주말 모임에게 보내기');
+  s.el('send').onclick();
+  s.tags[1].onclick();
+  s.el('send').onclick();
+  assert.deepEqual(s.messages.find(item => item.type === 'send'), {
+    type: 'send', roomId: 'room', url: 'https://example.com/', tag: '가고 싶어', note: '', title: '',
+  });
+});
 test('copied Naver title is editable and survives a failed send',()=>{
   const s=ready();
   s.receive('link',{url:'https://naver.me/5l2JYJFU',title:'리네아 손뜨개 한옥공방'});
@@ -81,6 +95,9 @@ test('untrusted friend names are text; WebView has no network, form or external 
 test('overlay receipts validate before local persistence; incomplete/corrupt receipts are not consumed',()=>{
   const receipt={id:'client-id',friendId:'friend',url:'https://example.com',title:'장소',note:'같이 가자',tag:'가고 싶어'};
   assert.equal(parseOverlayReceipts(JSON.stringify([receipt]))[0].url,'https://example.com/');
+  const { friendId, ...content } = receipt;
+  assert.equal(parseOverlayReceipts(JSON.stringify([{ ...content, roomId: 'group-room' }]))[0].roomId, 'group-room');
+  assert.throws(() => parseOverlayReceipts(JSON.stringify([{ ...receipt, roomId: 'group-room' }])));
   const thumbnailUrl = 'https://search.pstatic.net/venue.jpg';
   assert.deepEqual(parseOverlayReceipts(JSON.stringify([{ ...receipt, thumbnailUrl }]))[0].metadata, { thumbnailUrl });
   assert.equal(parseOverlayReceipts(JSON.stringify([{ ...receipt, thumbnailUrl: 'https://pstatic.net.example.org/a.jpg' }]))[0].metadata, undefined);

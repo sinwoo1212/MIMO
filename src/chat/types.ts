@@ -1,14 +1,18 @@
 import type { FriendProfile } from '../friends/types';
+import type { Screenshot } from '../data/screenshot';
 import type { ShareTag } from '../data/linkTags';
 
-export type MessageLink = { url: string; title: string; note: string; tags: ShareTag[]; thumbnailUrl?: string };
+export type MessageLink = { url: string; title: string; note: string; tags: ShareTag[]; thumbnailUrl?: string; screenshot?: Screenshot };
 
 export type MessagePhoto = { path: string; title: string; note: string; tags: ShareTag[] };
 
 export type Chat = {
-  id: string; peer: FriendProfile; createdAt: string; lastMessage: string | null;
+  id: string; createdAt: string; lastMessage: string | null;
   lastMessageAt: string | null; unreadCount: number; peerReadSeq: number;
-};
+} & (
+  | { kind?: 'direct'; peer: FriendProfile }
+  | { kind: 'group'; participants: FriendProfile[]; lastSenderName: string | null }
+);
 export type Message = {
   seq: number; room_id: string; sender_id: string; client_id: string; body: string; created_at: string;
   photo_share?: MessagePhoto | null;

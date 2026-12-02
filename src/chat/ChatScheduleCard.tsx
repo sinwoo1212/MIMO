@@ -4,7 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { AppText, Touch } from '../components/ui';
 import { Avatar } from '../friends/components';
 import type { FriendProfile } from '../friends/types';
-import { proposalLabel, proposalStarts, schedulePhase, shortDateLabel } from '../memory/scheduleModel';
+import { groupScheduleStatus, proposalLabel, proposalStarts, schedulePhase, shortDateLabel } from '../memory/scheduleModel';
 import type { Schedule } from '../memory/scheduleService';
 import { colors } from '../theme';
 
@@ -13,23 +13,27 @@ export function ChatScheduleCard({ id, fallback, schedule, userId, mine, peer, t
   peer?: FriendProfile; time: string; read: boolean;
   messageVersion?: number | null; messageStart?: number | null;
 }) {
-  const phase = schedule && schedulePhase(schedule, userId);
+  const group = schedule && groupScheduleStatus(schedule, userId);
+  const phase = group?.phase ?? (schedule && schedulePhase(schedule, userId));
   const proposed = schedule?.proposed_start;
   const recommended = phase === 'recommend' && schedule
-    ? proposalStarts(schedule.organizer_hours, schedule.guest_hours ?? [])[0] : undefined;
+    ? (group?.starts ?? proposalStarts(schedule.organizer_hours, schedule.guest_hours ?? []))[0] : undefined;
   const suggestedTime = recommended != null ? proposalLabel(recommended) : undefined;
   const suggestedOrProposed = proposed != null ? proposalLabel(proposed) : suggestedTime;
   const labels = {
     respond: ['응답 필요', '가능 시간 고르기', '가능한 시간을 골라주세요'],
-    waiting: ['응답 대기', '공유한 시간 보기', (peer?.name ?? '친구') + '의 가능 시간을 기다리는 중'],
+    waiting: ['응답 대기', '공유한 시간 보기', group?.progress ?? (peer?.name ?? '친구') + '의 가능 시간을 기다리는 중'],
     recommend: ['시간 추천', '공통 시간 확인', '추천 시간 ' + suggestedTime],
     noOverlap: ['공통 시간 없음', '가능 시간 다시 고르기', '공통 가능 시간 없음'],
     accept: ['수락 필요', '제안 확인', suggestedOrProposed],
     proposed: ['수락 대기', '제안한 시간 보기', suggestedOrProposed],
     confirmed: ['일정 확정', '확정 일정 보기', suggestedOrProposed],
+    cancelled: ['일정 취소', '일정 보기', undefined],
   } as const;
   const outdated = messageVersion != null && schedule != null && messageVersion !== schedule.proposal_version;
-  const [badge, action, detail] = outdated ? ['이전 제안', '최신 일정 보기', messageStart != null ? proposalLabel(messageStart) : undefined]
+  const [badge, action, detail] = outdated ? ['이전 제안', '최신 일정 보기', group
+    ? (phase === 'cancelled' ? '일정 취소' : suggestedOrProposed ?? group.progress)
+    : messageStart != null ? proposalLabel(messageStart) : undefined]
     : phase ? labels[phase] : [undefined, '일정 열기', undefined];
   const primary = !outdated && (phase === 'respond' || phase === 'recommend' || phase === 'accept');
   const confirmed = !outdated && phase === 'confirmed';
@@ -51,11 +55,14 @@ export function ChatScheduleCard({ id, fallback, schedule, userId, mine, peer, t
         </View>
         <View style={s.details}>
           <AppText weight="bold" numberOfLines={2} style={s.title}>{schedule?.memory.title || fallback}</AppText>
+          {group && <AppText style={s.sender} numberOfLines={1}>{group.name} · {group.participants.length}명</AppText>}
           {schedule && <View style={s.metadata}>
             <AppText weight="semibold" style={s.date}>{shortDateLabel(schedule.visit_date)}</AppText>
             {detail && <AppText style={s.metaText}>·</AppText>}
             {detail && <AppText style={s.metaText}>{detail}</AppText>}
           </View>}
+          {group && !outdated && (phase === 'accept' || phase === 'proposed') &&
+            <AppText style={s.metaText}>{group.progress}</AppText>}
           {schedule && schedule.time_zone !== Intl.DateTimeFormat().resolvedOptions().timeZone &&
             <AppText style={s.sender}>{schedule.time_zone} 기준</AppText>}
         </View>

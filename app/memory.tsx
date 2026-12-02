@@ -4,6 +4,7 @@ import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleShee
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../src/auth/AuthProvider';
 import { chatService, useChats } from '../src/chat/ChatProvider';
+import { chatParticipant, chatTitle } from '../src/chat/model';
 import type { SharedMemoryRow } from '../src/chat/types';
 import { openExternalLink } from '../src/components/openExternalLink';
 import { AppText, EmptyState, Loading, Touch } from '../src/components/ui';
@@ -14,7 +15,7 @@ import { copyText } from '../src/friends/clipboard';
 import { Avatar } from '../src/friends/components';
 import { useMemoryFlow, type MemorySelection } from '../src/memory/MemoryFlowProvider';
 import { ActionButton, MemoryPhoto, MemoryScreen, scheduleColors } from '../src/memory/components';
-import { dateLabel, koreanProposalLabel, proposalLabel, proposalStarts, schedulePhase } from '../src/memory/scheduleModel';
+import { dateLabel, groupScheduleStatus, koreanProposalLabel, proposalLabel, proposalStarts, schedulePhase } from '../src/memory/scheduleModel';
 import { useMemorySchedules } from '../src/memory/useSchedule';
 import { colors, fonts } from '../src/theme';
 
@@ -59,7 +60,8 @@ function SharedMemoryDetail({ id, userId }: { id: string; userId: string }) {
 
   const memory = row && memoryFromShare(row, userId);
   if (!row || !memory) return <MemoryScreen title="기억 상세"><EmptyState title="기억을 열 수 없어요." /></MemoryScreen>;
-  const peer = chats.find(chat => chat.id === row.room_id)?.peer;
+  const chat = chats.find(chat => chat.id === row.room_id);
+  const peer = chatParticipant(chat, row.sender_id);
   // Preserve local comments and visit notes for details opened before the backfill.
   const storageKey = 'mimo-memory-' + JSON.stringify([userId, row.room_id, `${row.first_message_seq}:0`]);
   return <MemoryDetail storageKey={storageKey} selection={{ memory, peer, roomId: row.room_id }} />;
@@ -73,9 +75,10 @@ function MemoryDetail({ selection, storageKey }: { selection: MemorySelection; s
     memory.sharedMemoryId, selection.roomId ?? memory.roomId, memory.id);
   const [selectedSchedule, setSelectedSchedule] = useState<string>();
   const schedule = schedules?.find(item => item.id === selectedSchedule) ?? schedules?.[0];
-  const phase = schedule && schedulePhase(schedule, session?.userId ?? '');
+  const group = schedule && groupScheduleStatus(schedule, session?.userId ?? '');
+  const phase = group?.phase ?? (schedule && schedulePhase(schedule, session?.userId ?? ''));
   const recommendation = phase === 'recommend' && schedule
-    ? proposalStarts(schedule.organizer_hours, schedule.guest_hours ?? [])[0] : undefined;
+    ? (group?.starts ?? proposalStarts(schedule.organizer_hours, schedule.guest_hours ?? []))[0] : undefined;
   const confirmed = phase === 'confirmed';
   const { data } = useApp();
   const { begin, select } = useMemoryFlow();
@@ -121,7 +124,8 @@ function MemoryDetail({ selection, storageKey }: { selection: MemorySelection; s
     finally { saving.current = false; setBusy(false); }
   }
 
-  const openOriginal = () => openExternalLink(memory.url, data.settings.confirmExternalLinks);
+  const [original, setOriginal] = useState(false);
+  const openOriginal = () => memory.screenshot ? setOriginal(true) : openExternalLink(memory.url, data.settings.confirmExternalLinks);
   const primaryActions = <View style={[s.actions, confirmed && s.fixedActions]}>
     <ActionButton title="원본 콘텐츠 열기  ↗" onPress={openOriginal} />
     <ActionButton title="친구에게 다시 공유하기" secondary
@@ -152,49 +156,68 @@ function MemoryDetail({ selection, storageKey }: { selection: MemorySelection; s
           <AppText style={s.small}>{savedDate.format(new Date(memory.createdAt))}</AppText>
         </View>
       </View>
+      {memory.screenshot?.place && <View style={s.panel}>
+          <AppText weight="bold" style={s.panelTitle}>저장한 장소</AppText>
+          {!!(memory.screenshot.place.name || memory.screenshot.place.type) &&
+            <AppText>{[memory.screenshot.place.name, memory.screenshot.place.type].filter(Boolean).join(' · ')}</AppText>}
+          {!!memory.screenshot.place.region && <AppText>{memory.screenshot.place.region}</AppText>}
+          {!!memory.screenshot.place.address && <AppText>{memory.screenshot.place.address}</AppText>}
+        {!!memory.screenshot.keywords.length && <AppText style={s.small}>검색 키워드 · {memory.screenshot.keywords.join(', ')}</AppText>}
+      </View>}
       <View style={[s.panel, s.appointment]}>
         {confirmed && <AppText weight="semibold" style={s.confirmedLabel}>일정 확정</AppText>}
         <AppText weight="bold" style={s.panelTitle}>우리의 다음 약속</AppText>
         {schedule ? <>
           <AppText weight="semibold" style={s.appointmentDate}>{dateLabel(schedule.visit_date)}</AppText>
+          {group && <AppText style={s.small}>{group.name} · {group.participants.length}명</AppText>}
           {schedule.time_zone !== Intl.DateTimeFormat().resolvedOptions().timeZone &&
             <AppText style={s.small}>{schedule.time_zone} 기준</AppText>}
           {confirmed && schedule.proposed_start != null ? <>
             <AppText weight="bold" style={s.appointmentTime}>{koreanProposalLabel(schedule.proposed_start)}</AppText>
-            <ActionButton title="일정 변경" onPress={() => {
-              const linkedPeer = chats.find(chat => chat.id === schedule.room_id)?.peer ?? peer;
+            {(!group || group.organizer) && <ActionButton title="일정 변경" onPress={() => {
+              const linkedChat = chats.find(chat => chat.id === schedule.room_id);
+              const linkedPeer = linkedChat?.kind === 'group' ? peer : linkedChat?.peer ?? peer;
               begin({ ...selection, peer: linkedPeer, roomId: schedule.room_id, previousScheduleId: schedule.id,
                 scheduleTimeZone: schedule.time_zone,
                 memory: { ...memory, sharedMemoryId: schedule.shared_memory_id ?? memory.sharedMemoryId } }, schedule.visit_date);
               router.push('/schedule/date');
-            }} />
+            }} />}
           </> : <>
-            <AppText style={s.small}>{recommendation != null ? "추천 시간 " + proposalLabel(recommendation) : schedule.proposed_start != null ? proposalLabel(schedule.proposed_start) :
+            <AppText style={s.small}>{phase === "cancelled" ? "일정이 취소됐어요." :
+              recommendation != null ? "추천 시간 " + proposalLabel(recommendation) : schedule.proposed_start != null ? proposalLabel(schedule.proposed_start) :
               phase === "respond" ? "가능한 시간을 골라주세요." :
-                phase === "waiting" ? "상대의 가능 시간을 기다리고 있어요." : "공통 가능 시간 없음"}</AppText>
-            <ActionButton title={phase === "respond" ? "가능 시간 고르기" :
+                phase === "waiting" ? (group ? "참여자의 가능 시간을 기다리고 있어요." : "상대의 가능 시간을 기다리고 있어요.") : "공통 가능 시간 없음"}</AppText>
+            {group && phase !== "cancelled" && <AppText style={s.small}>{group.progress}</AppText>}
+            {phase === "cancelled" ? <ActionButton title="새 날짜 정하기" calendarIcon onPress={() => {
+              begin({ ...selection, roomId: schedule.room_id, previousScheduleId: schedule.id, scheduleTimeZone: schedule.time_zone });
+              router.push('/schedule/date');
+            }} /> : <ActionButton title={phase === "respond" ? "가능 시간 고르기" :
               phase === "waiting" ? "공유한 시간 보기" : phase === "noOverlap" ? "가능 시간 다시 고르기" :
                 phase === "accept" ? "제안 확인" : phase === "proposed" ? "수락 대기 · 제안 보기" : "공통 시간 확인"}
               onPress={() => phase === "respond" || phase === "noOverlap"
                 ? router.push({ pathname: '/schedule/hours', params: { proposal: schedule.id } })
-                : router.push({ pathname: '/schedule/[id]', params: { id: schedule.id } })} />
+                : router.push({ pathname: '/schedule/[id]', params: { id: schedule.id } })} />}
           </>}
         </> : scheduleError ? <ActionButton title="일정 다시 불러오기" secondary onPress={retrySchedule} />
           : !schedules ? <Loading /> : <>
             <AppText style={s.small}>{peer ? peer.name + '님과 가능한 시간을 모아 약속을 잡아보세요.' : '친구와 가능한 시간을 모아 약속을 잡아보세요.'}</AppText>
-            <ActionButton title="날짜 정하기" calendarIcon onPress={() => { begin(selection); router.push('/schedule/date'); }} />
+            <ActionButton title="날짜 정하기" calendarIcon onPress={() => {
+              begin({ ...selection, roomId: selection.roomId ?? memory.roomId });
+              router.push('/schedule/date');
+            }} />
           </>}
         {!!schedules && schedules.length > 1 && <View accessibilityRole="radiogroup" style={s.scheduleList}>
           <AppText weight="semibold">연결된 일정</AppText>
           {schedules.map(item => {
-            const name = chats.find(chat => chat.id === item.room_id)?.peer.name ?? peer?.name;
+            const room = chats.find(chat => chat.id === item.room_id);
+            const name = item.group_name ?? (room ? chatTitle(room) : peer?.name);
             const selected = item.id === schedule?.id;
             return <Touch key={item.id} accessibilityRole="radio" accessibilityState={{ checked: selected }}
               style={[s.scheduleOption, selected && s.selectedSchedule]} onPress={() => setSelectedSchedule(item.id)}>
               <AppText weight={selected ? "semibold" : "regular"}>
                 {dateLabel(item.visit_date)}{name ? " · " + name : ""}
               </AppText>
-              <AppText style={s.small}>{item.confirmed_at ? "일정 확정" : "일정 조율 중"}
+              <AppText style={s.small}>{item.cancelled_at ? "일정 취소" : item.confirmed_at ? "일정 확정" : "일정 조율 중"}
                 {item.proposed_start != null ? " · " + proposalLabel(item.proposed_start) : ""}
               </AppText>
             </Touch>;
@@ -219,6 +242,9 @@ function MemoryDetail({ selection, storageKey }: { selection: MemorySelection; s
       {!confirmed && primaryActions}
     </ScrollView>
     {confirmed && primaryActions}
+    <Modal visible={original} onRequestClose={() => setOriginal(false)}>
+      <MemoryScreen title="스크린샷 원본" onBack={() => setOriginal(false)}><ScrollView contentContainerStyle={{ flexGrow: 1 }}><MemoryPhoto url={memory.thumbnailUrl} contain style={{ flex: 1, minHeight: 600 }} /></ScrollView></MemoryScreen>
+    </Modal>
     <Modal visible={menu || !!editor} transparent animationType="fade"
       onRequestClose={() => { if (!busy) { setMenu(false); setEditor(undefined); setError(''); } }}>
       <KeyboardAvoidingView style={s.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -226,7 +252,7 @@ function MemoryDetail({ selection, storageKey }: { selection: MemorySelection; s
         <View accessibilityViewIsModal style={[s.sheet, { paddingBottom: Math.max(24, insets.bottom) }]}>
           {menu ? <>
             <AppText weight="bold" style={s.panelTitle}>기억 더보기</AppText>
-            <ActionButton secondary title="링크 복사" onPress={() => {
+            <ActionButton secondary disabled={!!memory.screenshot} title="링크 복사" onPress={() => {
               setMenu(false);
               void copyText(memory.url).then(() => setStatus('링크를 복사했어요.')).catch(() => setStatus('링크를 복사하지 못했어요.'));
             }} />

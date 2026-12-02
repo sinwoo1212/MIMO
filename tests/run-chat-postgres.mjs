@@ -56,7 +56,35 @@ try {
   await Promise.all(Array.from({ length: 6 }, () => concurrent(executable('psql'), [...args, '-Atq', '-c', accepted], options)));
   assert.equal(run("select count(*) from public.mimo_chat_rooms where user_high='00000000-0000-0000-0000-000000000004'"), '1');
   assert.equal(run("select count(*) from public.mimo_chat_members where room_id=(select id from public.mimo_chat_rooms where user_high='00000000-0000-0000-0000-000000000004')"), '2');
+  for (const file of ['supabase/migrations/202611300002_schedule_confirmation.sql',
+    'supabase/migrations/202611300003_schedule_memory_messages.sql','supabase/migrations/202612010001_group_chat.sql',
+    'supabase/tests/group_chat.sql']) {
+    execFileSync(executable('psql'), [...args, '-q', '-f', join(root, file)], options);
+  }
+  const group = '10000000-0000-0000-0000-000000000012';
+  const createGroup = "set role authenticated; set request.jwt.claim.sub='00000000-0000-0000-0000-000000000001'; " +
+    `select public.start_mimo_chat(array['00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000003']::uuid[], '${group}');`;
+  const createdGroups = await Promise.all(Array.from({ length: 6 }, () => concurrent(executable('psql'), [...args, '-Atq', '-c', createGroup], options)));
+  assert.deepEqual([...new Set(createdGroups.map(result => result.stdout.trim()))], [group]);
+  assert.equal(run(`select count(*) from public.mimo_chat_members where room_id='${group}'`), '3');
+  for (const file of ['supabase/migrations/202612010002_group_schedule.sql', 'supabase/tests/schedule_confirmation.sql',
+    'supabase/tests/schedule_memory_messages.sql', 'supabase/tests/group_schedule.sql']) {
+    execFileSync(executable('psql'), [...args, '-q', '-f', join(root, file)], options);
+  }
+  const asUser = number =>
+    `set role authenticated; set request.jwt.claim.sub='00000000-0000-0000-0000-00000000000${number}'; `;
+  run(asUser(1) + `select public.share_mimo_schedule('group-concurrent-schedule','${group}',
+    '{"url":"https://example.com/meet","title":"Meet","source":"example.com"}', (now() at time zone 'Asia/Seoul')::date + 2,
+    'Asia/Seoul', array[14]);`);
+  for (const user of [2, 3]) run(asUser(user) + "select public.set_mimo_schedule_hours('group-concurrent-schedule',array[14]);");
+  run(asUser(1) + "select public.propose_mimo_schedule_time('group-concurrent-schedule',840,0);");
+  await Promise.all([2, 3, 2, 3].map(user => concurrent(executable('psql'), [...args, '-Atq', '-c', asUser(user) +
+    "select (public.accept_mimo_schedule_time('group-concurrent-schedule',1)).confirmed_at;"], options)));
+  assert.equal(run("select (confirmed_at is not null)::int from public.mimo_schedules where id='group-concurrent-schedule'"), '1');
+  assert.equal(run("select count(*) from public.mimo_chat_messages where schedule_id='group-concurrent-schedule' and client_id like 'group-schedule-confirmed-%'"), '1');
   console.log('PASS: PostgreSQL backfill/rerun, empty rooms for both peers, atomic acceptance/rollback, unread/read monotonicity, paging/reconnect, real RLS/ACL, spoof prevention, photo Storage RLS, 8 concurrent send retries and 6 concurrent acceptances.');
+  console.log('PASS: group authorization, message exchange, participant cursors, and 6 concurrent group creation retries.');
+  console.log('PASS: direct/group schedule tests and concurrent acceptances produce a single confirmation.');
   console.log('LIMIT: Supabase Realtime network delivery and device lifecycle are not exercised.');
 } finally {
   if (server) {

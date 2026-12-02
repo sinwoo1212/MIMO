@@ -4,6 +4,7 @@ import { FlatList, Keyboard, Modal, Pressable, StyleSheet, TextInput, View, useW
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../src/auth/AuthProvider';
 import { chatService, useChats } from '../../src/chat/ChatProvider';
+import { chatTitle, directChat } from '../../src/chat/model';
 import { readMessageHistory } from '../../src/chat/sync';
 import type { Message } from '../../src/chat/types';
 import { AppText, Button, EmptyState, Icon, Loading, Screen, Touch } from '../../src/components/ui';
@@ -38,7 +39,7 @@ function AccountSearch({ userId }: { userId: string }) {
   const [receivedFailed, setReceivedFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const friend = social.friends.find(profile => profile.id === friendId);
-  const chat = chats.chats.find(room => room.peer.id === friend?.id);
+  const chat = directChat(chats.chats, friend?.id);
   const roomId = chat?.id;
   const lastMessageAt = chat?.lastMessageAt;
   const activeHistory = history?.roomId === roomId ? history : undefined;
@@ -104,6 +105,7 @@ function AccountSearch({ userId }: { userId: string }) {
       contentContainerStyle={s.content}
       keyboardShouldPersistTaps="handled"
       ListHeaderComponent={<>
+        <Button title="스크린샷 저장하기" secondary onPress={() => router.push("/screenshot")} />
         <View style={s.search}>
           <Icon name="search" />
           <TextInput accessibilityLabel="기억 검색어" placeholder="기억을 검색해 보세요" placeholderTextColor={secondaryText}
@@ -132,7 +134,9 @@ function AccountSearch({ userId }: { userId: string }) {
           : <EmptyState title="아직 저장한 링크가 없어요." description="링크를 저장하면 여기서 검색할 수 있어요.">
             <Button title="첫 링크 저장하기" secondary onPress={() => router.push('/save')} />
           </EmptyState>}
-      renderItem={({ item }) => <MemoryCard memory={item} friendName={friend?.name ?? chats.chats.find(chat => chat.id === item.roomId)?.peer.name}
+      renderItem={({ item }) => {
+        const sourceChat = chats.chats.find(chat => chat.id === item.roomId);
+        return <MemoryCard memory={item} friendName={friend?.name ?? (sourceChat && chatTitle(sourceChat))}
         onPress={() => {
           Keyboard.dismiss();
           if (item.sharedMemoryId) {
@@ -141,7 +145,8 @@ function AccountSearch({ userId }: { userId: string }) {
             select({ memory: item, peer: friend, roomId });
             router.push('/memory');
           }
-        }} />}
+        }} />;
+      }}
     />
     <Modal transparent visible={showFriends} animationType="fade" onRequestClose={() => setShowFriends(false)}>
       <View style={s.modal}>

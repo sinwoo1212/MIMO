@@ -18,7 +18,8 @@ const sharedDate = new Intl.DateTimeFormat('ko-KR', {
 
 function RoomLinks({ id, userId }: { id: string; userId: string }) {
   const { chats } = useChats();
-  const peer = chats.find(chat => chat.id === id)?.peer;
+  const chat = chats.find(chat => chat.id === id);
+  const peer = chat?.kind === 'group' ? undefined : chat?.peer;
   const { data } = useApp();
   const { select } = useMemoryFlow();
   const [messages, setMessages] = useState<Message[]>([]);

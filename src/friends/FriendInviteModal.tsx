@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { copyText } from './clipboard';
@@ -6,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../auth/AuthProvider';
 import { supabase } from '../auth/supabaseClient';
 import { AppText, Touch } from '../components/ui';
+import { shareToKakao } from '../data/kakaoShare';
 import { colors, fonts } from '../theme';
 import { createFriendService, normalizeSearch, type FriendCandidate } from './service';
 import { useFriends } from './FriendProvider';
@@ -16,7 +18,7 @@ export function FriendInviteModal({ onClose }: { onClose(): void }) {
   const { session } = useAuth();
   const social = useFriends();
   const insets = useSafeAreaInsets();
-  const [step, setStep] = useState<'methods' | 'mimo'>('methods');
+  const [step, setStep] = useState<'methods' | 'mimo' | 'kakao'>('methods');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<FriendCandidate[]>([]);
   const [selected, setSelected] = useState<FriendCandidate | null>(null);
@@ -25,11 +27,13 @@ export function FriendInviteModal({ onClose }: { onClose(): void }) {
   const [notice, setNotice] = useState('');
   const [copied, setCopied] = useState(false);
   const [sending, setSending] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [retry, setRetry] = useState(0);
   const version = useRef(0);
   const mounted = useRef(true);
   const sendLock = useRef(false);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const shareLock = useRef(false);
   const term = normalizeSearch(query);
   const validTerm = /^[a-z0-9_]{1,32}$/.test(term);
 
@@ -90,6 +94,32 @@ export function FriendInviteModal({ onClose }: { onClose(): void }) {
     finally { sendLock.current = false; if (mounted.current) setSending(false); }
   }
 
+  async function invite(copy: boolean) {
+    if (shareLock.current) return;
+    const url = process.env.EXPO_PUBLIC_MIMO_INVITE_URL?.trim();
+    if (!url || !/^https:\/\/[^\s/]+(?:\/|$)/i.test(url)) {
+      setError('초대 링크가 아직 설정되지 않았어요.');
+      return;
+    }
+    shareLock.current = true;
+    setSharing(true); setError(''); setNotice('');
+    try {
+      if (copy) {
+        await copyText(url);
+        if (mounted.current) setNotice('초대 링크를 복사했어요.');
+      } else {
+        const id = session?.username ? `\nmimo ID: ${session.username}` : '';
+        const result = await shareToKakao(`좋아하는 것들, 이제 우리 함께 모아요.${id}\n${url}`);
+        if (mounted.current && result === 'copied') setNotice('초대장을 복사했어요.');
+      }
+    } catch {
+      if (mounted.current) setError(copy ? '초대 링크를 복사하지 못했어요.' : '초대장을 공유하지 못했어요.');
+    } finally {
+      shareLock.current = false;
+      if (mounted.current) setSharing(false);
+    }
+  }
+
   return <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={s.overlay}>
     <Pressable accessibilityLabel="친구 추가 닫기" accessibilityRole="button" onPress={onClose} style={StyleSheet.absoluteFill} />
     <View style={[s.safeArea, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16 }]} pointerEvents="box-none">
@@ -97,10 +127,13 @@ export function FriendInviteModal({ onClose }: { onClose(): void }) {
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
           <View style={s.header}>
             <View style={s.titleRow}>
-              <AppText weight="bold" style={s.title}>{step === 'methods' ? '친구 추가' : 'mimo 친구 추가'}</AppText>
-              <Touch accessibilityLabel="친구 추가 닫기" onPress={onClose} style={s.close}><AppText style={s.closeText}>×</AppText></Touch>
+              <AppText weight="bold" style={s.title}>{step === 'methods' ? '친구 추가' : step === 'mimo' ? 'mimo 친구 추가' : '카카오톡 친구 추가'}</AppText>
+              <Touch accessibilityLabel="친구 추가 닫기" onPress={onClose} style={s.close}>
+                <Image source={require('../../assets/figma/invite-close.png')} style={s.closeIcon} accessible={false} />
+              </Touch>
             </View>
-            <AppText style={s.subtitle}>{step === 'methods' ? '취향을 나눌 친구를 만나보세요.' : '친구의 mimo ID로 검색해 보세요.'}</AppText>
+            <AppText style={s.subtitle}>{step === 'methods' ? '취향을 나눌 친구를 만나보세요.'
+              : step === 'mimo' ? '친구의 mimo ID로 검색해 보세요.' : '카카오톡으로 친구에게 초대장을 보내세요.'}</AppText>
           </View>
           {step === 'methods' ? <>
             <View style={s.methodBody}>
@@ -109,7 +142,7 @@ export function FriendInviteModal({ onClose }: { onClose(): void }) {
                 <AppText style={s.help}>mimo ID로 친구를 찾아보세요.</AppText>
               </View>
               <View style={s.method}>
-                <Touch accessibilityLabel="카카오톡 친구 추가, 준비 중" style={s.kakao} onPress={() => setNotice('카카오톡 친구 추가는 준비 중이에요.')}><AppText weight="semibold" style={s.buttonText}>카카오톡 친구 추가</AppText></Touch>
+                <Touch accessibilityLabel="카카오톡 친구 추가" style={s.kakao} onPress={() => { setStep('kakao'); setError(''); setNotice(''); }}><AppText weight="semibold" style={s.buttonText}>카카오톡 친구 추가</AppText></Touch>
                 <AppText style={s.help}>초대 링크를 보내 함께 시작해요.</AppText>
               </View>
               <View style={s.idCard}>
@@ -118,6 +151,22 @@ export function FriendInviteModal({ onClose }: { onClose(): void }) {
               </View>
             </View>
             <AppText style={s.footer}>친구와 마음에 드는 장소와 링크를 나눠보세요.</AppText>
+          </> : step === 'kakao' ? <>
+            <View style={s.inviteCard}>
+              <View style={s.inviteLabel}>
+                <Image source={require('../../assets/figma/invite-kakao.png')} style={s.kakaoIcon} accessible={false} />
+                <AppText weight="semibold" style={s.hint}>mimo 초대장</AppText>
+              </View>
+              <AppText weight="bold" style={s.inviteTitle}>{'좋아하는 것들,\n이제 우리 함께 모아요.'}</AppText>
+              <AppText style={s.hint}>장소도 링크도 친구와 나누는 mimo</AppText>
+            </View>
+            <AppText style={s.hint}>{'초대 링크를 받은 친구가 mimo에 가입하면\n서로 친구를 맺을 수 있어요.'}</AppText>
+            <View style={s.inviteActions}>
+              <Touch disabled={sharing} style={s.kakao} onPress={() => { void invite(false); }}>
+                <AppText weight="semibold" style={s.buttonText}>카카오톡으로 초대하기</AppText>
+              </Touch>
+              <Touch disabled={sharing} onPress={() => { void invite(true); }}><AppText weight="semibold">초대 링크 복사</AppText></Touch>
+            </View>
           </> : <>
             <View style={{ gap: 8 }}>
               <AppText weight="semibold" style={s.label}>mimo ID</AppText>
@@ -158,11 +207,16 @@ const s = StyleSheet.create({
   modal: { width: '100%', maxWidth: 420, maxHeight: '100%', alignSelf: 'center', borderRadius: 28, backgroundColor: colors.surface, overflow: 'hidden' },
   content: { padding: 24, gap: 24 }, header: { gap: 8 }, titleRow: { flexDirection: 'row', alignItems: 'center' },
   title: { flex: 1, fontSize: 22, lineHeight: 32 },
-  close: { width: 44, height: 44, marginRight: -6, marginVertical: -6 }, closeText: { fontSize: 26, lineHeight: 32, color: colors.muted },
+  close: { width: 44, height: 44, marginRight: -6, marginVertical: -6 }, closeIcon: { width: 20, height: 20 },
   subtitle: { color: colors.muted, fontSize: 14, lineHeight: 20 }, methodBody: { gap: 20 }, method: { gap: 8 },
   primary: { minHeight: 54, borderRadius: 20, backgroundColor: colors.text, paddingHorizontal: 16 },
   primaryText: { color: colors.surface, fontSize: 16, lineHeight: 22 }, buttonText: { fontSize: 16, lineHeight: 22 },
-  kakao: { minHeight: 54, borderRadius: 20, backgroundColor: '#FFEB00', paddingHorizontal: 16 },
+  kakao: { minHeight: 54, borderRadius: 20, backgroundColor: '#FEE500', paddingHorizontal: 16 },
+  inviteCard: { padding: 20, borderRadius: 20, backgroundColor: colors.background, gap: 14 },
+  inviteLabel: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  kakaoIcon: { width: 24, height: 24 },
+  inviteTitle: { fontSize: 20, lineHeight: 28 },
+  inviteActions: { gap: 10 },
   help: { color: colors.muted, fontSize: 13, lineHeight: 19, textAlign: 'center' },
   idCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, backgroundColor: colors.background, borderRadius: 16 },
   idLabel: { color: colors.muted, fontSize: 12, lineHeight: 17 }, myId: { fontSize: 16, lineHeight: 23 },

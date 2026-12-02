@@ -8,7 +8,7 @@ import { Avatar } from '../../src/friends/components';
 import { useAuth } from '../../src/auth/AuthProvider';
 import { useChats } from '../../src/chat/ChatProvider';
 import { useRoom } from '../../src/chat/useRoom';
-import { messageDay, messageTime } from '../../src/chat/model';
+import { chatParticipant, chatTitle, messageDay, messageTime } from '../../src/chat/model';
 import type { Message } from '../../src/chat/types';
 import { ChatScheduleCard } from '../../src/chat/ChatScheduleCard';
 import { ChatPhotoCard } from '../../src/chat/ChatPhotoCard';
@@ -22,6 +22,8 @@ import { colors, fonts } from '../../src/theme';
 function Room({ id, userId }: { id: string; userId: string }) {
   const { chats, leave } = useChats();
   const chat = chats.find(row => row.id === id);
+  const group = chat?.kind === 'group';
+  const peer = group ? undefined : chat?.peer;
   const room = useRoom(id, userId);
   const { select } = useMemoryFlow();
   const [draft, setDraft] = useState('');
@@ -35,6 +37,7 @@ function Room({ id, userId }: { id: string; userId: string }) {
   const renderMessage = (item: Message, index: number) => {
     const scheduleId = item.schedule_id;
     const mine = item.sender_id === userId;
+    const sender = mine ? undefined : chatParticipant(chat, item.sender_id);
     const memory = !scheduleId && item.link_share ? sharedLinkPreview(item.link_share) : undefined;
     const photo = !scheduleId && !memory ? item.photo_share : undefined;
     const body = photo?.note ?? (memory ? memory.note : item.body);
@@ -43,13 +46,13 @@ function Room({ id, userId }: { id: string; userId: string }) {
     return <View style={{ gap: 14 }}>
       {dayStart ? <AppText style={s.day}>{messageDay(item.created_at)}</AppText> : null}
       {scheduleId && <ChatScheduleCard id={scheduleId} schedule={room.schedules[scheduleId]} fallback={item.body}
-        userId={userId} mine={mine} peer={chat?.peer} time={messageTime(item.created_at)}
+        userId={userId} mine={mine} peer={sender ?? peer} time={messageTime(item.created_at)}
         messageVersion={item.schedule_proposal_version} messageStart={item.schedule_proposal_start}
         read={mine && !!chat && item.seq <= chat.peerReadSeq} />}
       {!scheduleId && !!body && <View style={[s.messageRow, mine && { justifyContent: 'flex-end' }]}>
-        {!mine && chat ? <Avatar profile={chat.peer} size={32} /> : null}
+        {sender ? <Avatar profile={sender} size={32} /> : null}
         <View style={{ maxWidth: '82%', gap: 5, alignItems: mine ? 'flex-end' : 'flex-start' }}>
-          {!mine && chat ? <AppText style={s.name}>{chat.peer.name}</AppText> : null}
+          {!mine && chat ? <AppText style={s.name}>{sender?.name ?? '이전 참여자'}</AppText> : null}
           <View style={[s.bubbleLine, mine && { flexDirection: 'row-reverse' }]}>
             <View style={[s.bubble, mine ? s.sent : s.received]}><AppText style={{ color: mine ? colors.surface : colors.text }}>{body}</AppText></View>
             <View><AppText style={s.time}>{mine && chat && item.seq <= chat.peerReadSeq ? '읽음' : ''}</AppText><AppText style={s.time}>{messageTime(item.created_at)}</AppText></View>
@@ -58,12 +61,12 @@ function Room({ id, userId }: { id: string; userId: string }) {
       </View>}
       {photo && <ChatPhotoCard photo={photo} mine={mine} time={messageTime(item.created_at)}
         onOpen={(uri, title) => setViewedPhoto({ uri, title })} />}
-      {memory && <SharedMemoryCard memory={memory} mine={mine} peerName={chat?.peer.name} onPress={() => {
+      {memory && <SharedMemoryCard memory={memory} mine={mine} peerName={mine ? (chat && chatTitle(chat)) : sender?.name} onPress={() => {
         if (item.shared_memory_id) {
           router.push({ pathname: '/memory', params: { sharedMemoryId: item.shared_memory_id } });
         } else {
           select({ memory: { ...memory, id: item.seq + ':0', createdAt: item.created_at, direction: mine ? 'sent' : 'received' },
-            peer: chat?.peer, roomId: id });
+            peer: mine ? peer : sender, roomId: id });
           router.push('/memory');
         }
       }} />}
@@ -73,7 +76,10 @@ function Room({ id, userId }: { id: string; userId: string }) {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={s.header}>
         <Touch accessibilityLabel="채팅 목록으로 돌아가기" onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)/chat')} style={{ marginLeft: -12 }}><Image source={require('../../assets/onboarding/back.svg')} style={{ width: 24, height: 24 }} contentFit="contain" /></Touch>
-        <View style={s.headerTitle}><AppText numberOfLines={1} weight="bold" style={{ fontSize: 18, lineHeight: 25.2 }}>{chat?.peer.name ?? '개인 채팅'}</AppText><AppText numberOfLines={1} style={s.name}>친구와 나누는 대화</AppText></View>
+        <View style={s.headerTitle}>
+          <AppText numberOfLines={1} weight="bold" style={{ fontSize: 18, lineHeight: 25.2 }}>{chat ? chatTitle(chat) : '채팅'}</AppText>
+          <AppText numberOfLines={1} style={s.name}>{group ? `그룹 채팅 · ${chat.participants.length + 1}명` : '친구와 나누는 대화'}</AppText>
+        </View>
         <Touch testID="chat-room-menu" style={s.menuButton} accessibilityLabel="채팅방 메뉴" accessibilityHint="채팅방 설정을 열어요" accessibilityState={{ expanded: menu }} onPress={() => { Keyboard.dismiss(); setMenu(true); }}>
           <View style={s.dots} accessible={false}>{[0, 1, 2].map(dot => <View key={dot} style={s.dot} />)}</View>
         </Touch>
@@ -100,9 +106,9 @@ function Room({ id, userId }: { id: string; userId: string }) {
         <Touch accessibilityLabel="메시지 보내기" accessibilityState={{ disabled: !validDraft || !room.ready }} disabled={!validDraft || !room.ready} onPress={submit} style={s.send}><AppText style={{ color: colors.surface, fontSize: 23, lineHeight: 28 }}>↑</AppText></Touch>
       </View>
     </KeyboardAvoidingView>
-    {menu && <RoomMenu peer={chat?.peer} onClose={() => setMenu(false)}
+    {menu && <RoomMenu peer={peer} group={group ? chat : undefined} onClose={() => setMenu(false)}
       onLinks={() => router.push({ pathname: '/chat/links/[id]', params: { id } })}
-      onLeave={() => leave(id)} onLeft={() => router.replace('/(tabs)/chat')} />}
+      onLeave={() => leave(id, group)} onLeft={() => router.replace('/(tabs)/chat')} />}
   </SafeAreaView>;
 }
 export default function ChatRoomScreen() {
