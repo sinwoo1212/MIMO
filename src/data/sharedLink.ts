@@ -1,5 +1,6 @@
 import { normalizeUrl } from './model.ts';
 import { isNaverFallbackTitle, isNaverPreviewPage } from './linkMetadata.ts';
+import { productSource, sharedProductTitle } from './productPreview.ts';
 
 type Payload = { shareType?: string; value?: string; mimeType?: string };
 type ImportedLink = { url: string; title?: string };
@@ -46,6 +47,15 @@ export function parseSharedLink(payloads: Payload[]): ImportedLink | undefined {
       if (payload.shareType !== type || !payload.value) continue;
       const url = webLinks(payload.value).next().value?.url;
       if (!url) continue;
+      const page = new URL(url);
+      if (productSource(page)) {
+        const text = [payload, ...payloads.filter(item => item !== payload && item.shareType === 'text')];
+        const title = text.flatMap(item => {
+          const link = [...webLinks(item.value ?? '')].find(match => match.url === url);
+          return link ? item.value!.slice(0, link.start).split(/\r?\n/) : [];
+        }).map(line => sharedProductTitle(line.trim().replace(/\($/, ''), page)).find(Boolean);
+        return title ? { url, title } : { url };
+      }
       if (!isNaverPreviewPage(url)) return { url };
       const title = naverSharedTitle(payload.value, url) ?? payloads
         .filter(item => item !== payload && item.shareType === 'text' && item.value)

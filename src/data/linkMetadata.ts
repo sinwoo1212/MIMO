@@ -1,4 +1,5 @@
 import { Parser } from 'htmlparser2';
+import { isShopBrandImage, isShopImage, productPage, productRedirect, productSource, readProductMetadata } from './productPreview.ts';
 
 export type LinkMetadata = { title?: string; thumbnailUrl?: string };
 
@@ -39,17 +40,26 @@ function publicPreviewUrl(value: string, base?: string) {
 }
 
 export function linkSource(url: URL) {
-  return Object.hasOwn(platforms, url.hostname) ? platforms[url.hostname]! : url.hostname;
+  return productSource(url) ?? (Object.hasOwn(platforms, url.hostname) ? platforms[url.hostname]! : url.hostname);
 }
 
 export function isPreviewPage(url: string) {
   const parsed = publicPreviewUrl(url);
-  return !!parsed && Object.hasOwn(platforms, parsed.hostname);
+  return !!parsed && (Object.hasOwn(platforms, parsed.hostname) || !!productPage(parsed) || !!productRedirect(parsed));
 }
 
 export function isNaverPreviewPage(url: string) {
   const host = publicPreviewUrl(url)?.hostname;
-  return host !== undefined && isPreviewPage(url) && (host === 'naver.me' || host.endsWith('.naver.com'));
+  return host !== undefined && Object.hasOwn(platforms, host) && (host === 'naver.me' || host.endsWith('.naver.com'));
+}
+
+export function isPreviewRedirect(from: URL, to: URL) {
+  if (!isPreviewPage(to.href)) return false;
+  const shop = productPage(from)?.shop ?? productRedirect(from);
+  const nextShop = productPage(to)?.shop ?? productRedirect(to);
+  if (shop) return shop === nextShop;
+  if (from.hostname === 'naver.me') return nextShop === 'naver' || isNaverPreviewPage(to.href);
+  return !nextShop;
 }
 
 export function naverPlacePage(url: string) {
@@ -72,43 +82,65 @@ export function isNaverFallbackTitle(url: string, title: string) {
 export function previewThumbnail(value: unknown, base?: string) {
   if (typeof value !== 'string' || !value.trim() || value.length > 2048) return undefined;
   const url = publicPreviewUrl(value.trim(), base);
-  if (!url || !imageDomains.some(domain => url.hostname === domain || url.hostname.endsWith(`.${domain}`))) return undefined;
+  if (!url) return undefined;
+  if (isShopImage(url, 'musinsa') || isShopImage(url, 'naver') || isShopImage(url, 'coupang')) return url.href;
+  if (['shopping-phinf.pstatic.net', 'shop-phinf.pstatic.net'].includes(url.hostname) ||
+      !imageDomains.some(domain => url.hostname === domain || url.hostname.endsWith(`.${domain}`))) return undefined;
   if (url.hostname.endsWith('.pstatic.net') && !naverPlacePhotoHost.test(url.hostname)) {
     const image = url.hostname === 'search.pstatic.net' ? url.searchParams.get('src') ?? url.pathname : url.pathname;
-    if (/\b(?:logo|map-icon|no[_-]?image|default[_-]?(?:image|thumb)|og[_-]?(?:map|default))\b/i.test(image)) return undefined;
+    if (isShopBrandImage(url) || /\b(?:logo|map-icon|no[_-]?image|default[_-]?(?:image|thumb)|og[_-]?(?:map|default))\b/i.test(image)) return undefined;
   }
   return url.href;
 }
 
 export function readLinkPreviewPage(html: string, pageUrl: string): { metadata: LinkMetadata; nextPage?: string } {
   const meta = new Map<string, string>();
+  const page = new URL(pageUrl);
+  const product = productPage(page);
+  const redirect = productRedirect(page);
+  const scripts: string[] = [];
+  let structuredData: string | undefined;
+  let canonical: string | undefined;
   let pageTitle = '';
   let inTitle = false;
   let pastHead = false;
   new Parser({
     onopentag(tag, attrs) {
+      if (product && tag === 'script' && attrs.type?.trim().toLowerCase() === 'application/ld+json') structuredData = '';
       if (tag === 'body') pastHead = true;
       if (pastHead) return;
       if (tag === 'title') inTitle = true;
+      if (tag === 'link' && attrs.rel?.toLowerCase() === 'canonical') canonical ??= attrs.href;
       if (tag === 'meta' && attrs.content) {
         const name = (attrs.property || attrs.name || attrs['http-equiv'])?.toLowerCase();
         if (name && !meta.has(name)) meta.set(name, attrs.content);
       }
     },
-    ontext(text) { if (inTitle && !pastHead) pageTitle += text; },
+    ontext(text) {
+      if (structuredData !== undefined) structuredData += text;
+      if (inTitle && !pastHead) pageTitle += text;
+    },
     onclosetag(tag) {
+      if (tag === 'script' && structuredData !== undefined) {
+        scripts.push(structuredData);
+        structuredData = undefined;
+      }
       if (tag === 'title') inTitle = false;
       if (tag === 'head') pastHead = true;
     },
   }).end(html);
 
   const naver = isNaverPreviewPage(pageUrl);
-  const host = new URL(pageUrl).hostname;
+  const host = page.hostname;
   const place = naver && (naverPlaceHosts.includes(host) || naverMapHosts.includes(host) || host === 'naver.me');
   const refresh = /^\s*\d+(?:\.\d+)?\s*;\s*url\s*=\s*(.+)$/i.exec(meta.get('refresh') ?? '')?.[1]?.trim().replace(/^['"]|['"]$/g, '');
-  const nextPage = naver ? [refresh, host === 'naver.me' ? meta.get('og:url') : undefined]
-    .map(value => value && publicPreviewUrl(value, pageUrl)?.href)
-    .find(value => value && value !== pageUrl && isNaverPreviewPage(value)) || undefined : undefined;
+  const nextPage = naver || redirect || product ? [refresh, host === 'naver.me' || redirect ? meta.get('og:url') : undefined]
+    .map(value => value ? publicPreviewUrl(value, pageUrl) : undefined)
+    .find(value => value && value.href !== pageUrl && isPreviewRedirect(page, value))?.href : undefined;
+  if (product) return { metadata: refresh ? {} : readProductMetadata(page, product, meta, pageTitle, canonical, scripts,
+    value => previewThumbnail(value, pageUrl)), nextPage };
+  const shortTarget = host === 'naver.me' && meta.get('og:url');
+  if (redirect || refresh || (shortTarget && publicPreviewUrl(shortTarget, pageUrl)?.href !== pageUrl)) return { metadata: {}, nextPage };
   const title = [meta.get('og:title'), meta.get('twitter:title'), pageTitle]
     .map(value => {
       const name = value?.replace(/[\s\u001c-\u001f]+/g, ' ').trim();

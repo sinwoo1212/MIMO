@@ -187,8 +187,12 @@ internal object OverlayShareWindow {
               val room = api.room(draft.friendId)
               // An uncertain send must retry with the same title and message ID.
               val attempt = sendAttempts.getOrPut(listOf(api.userId) + draft.identityKey()) {
-                val preview = OverlayLinkPreview.naver(draft.address)
-                val title = draft.title(sharedTitle, preview?.title)
+                val preview = OverlayLinkPreview.load(draft.address)
+                val page = java.net.URI(draft.address)
+                val title = if (OverlayProductPreview.shop(page) != null || page.host == "naver.me") {
+                  val received = OverlayProductPreview.sharedTitle(sharedTitle, page)
+                  draft.title(preview?.title ?: received)
+                } else draft.title(sharedTitle, preview?.title)
                 SendAttempt(UUID.randomUUID().toString(), title, preview?.thumbnailUrl)
               }
               val receipt = api.send(room, draft, attempt.id, attempt.title, attempt.thumbnailUrl)

@@ -1,6 +1,7 @@
 package com.mimo.app
 
 import android.text.Html
+import java.io.IOException
 import java.io.Reader
 import java.net.HttpURLConnection
 import java.net.URI
@@ -12,8 +13,11 @@ internal data class OverlayNaverPreview(val title: String?, val thumbnailUrl: St
 internal object OverlayLinkPreview {
   private const val maxHeadChars = 256 * 1024
   private val endOfHead = Regex("</head\\s*>", RegexOption.IGNORE_CASE)
+  private val headBoundary = Regex("</head\\s*>|<body\\b", RegexOption.IGNORE_CASE)
   private val comments = Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL)
   private val meta = Regex("""<meta\b((?:[^"'<>]|"[^"]*"|'[^']*')*+)>""", RegexOption.IGNORE_CASE)
+  private val link = Regex("""<link\b((?:[^"'<>]|"[^"]*"|'[^']*')*+)>""", RegexOption.IGNORE_CASE)
+  private val script = Regex("""<script\b((?:[^"'<>]|"[^"]*"|'[^']*')*+)>(.*?)</script\s*>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
   private val attributes = Regex("""([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
   private val title = Regex("""<title\b[^>]*>([^<]*)</title\s*>""", RegexOption.IGNORE_CASE)
   private val mapPlacePath = Regex("""/(?:p/|v5/)?(?:entry/)?place/([0-9]{1,20})(?:/.*)?""")
@@ -24,17 +28,21 @@ internal object OverlayLinkPreview {
   private val placePhotoHost = Regex("""(?:[a-z0-9-]+-)?phinf\.pstatic\.net""")
   private val refreshTarget = Regex("""^\s*\d+(?:\.\d+)?\s*;\s*url\s*=\s*(.+)$""", RegexOption.IGNORE_CASE)
 
+  private fun fields(tag: MatchResult) = attributes.findAll(tag.groupValues[1]).associate { match ->
+    match.groupValues[1].lowercase() to match.groupValues.drop(2).firstOrNull(String::isNotEmpty).orEmpty()
+  }
+
   private fun readHeadMetadata(head: String): Map<String, String> {
-    val html = head.replace(comments, "").split(endOfHead, limit = 2).first()
+    val html = script.replace(head.replace(comments, ""), "").split(headBoundary, limit = 2).first()
     val result = mutableMapOf<String, String>()
     for (tag in meta.findAll(html)) {
-      val fields = attributes.findAll(tag.groupValues[1]).associate { match ->
-        match.groupValues[1].lowercase() to match.groupValues.drop(2).firstOrNull(String::isNotEmpty).orEmpty()
-      }
+      val fields = fields(tag)
       val name = (fields["property"] ?: fields["name"] ?: fields["http-equiv"])?.lowercase()
       val value = fields["content"]
       if (name != null && !value.isNullOrBlank()) result.putIfAbsent(name, value)
     }
+    link.findAll(html).map(::fields).firstOrNull { it["rel"].equals("canonical", true) }
+      ?.get("href")?.let { result["canonical"] = it }
     return result.apply { title.find(html)?.let { put("document-title", it.groupValues[1]) } }
   }
 
@@ -69,7 +77,16 @@ internal object OverlayLinkPreview {
   }
 
   internal fun parsePreview(head: String, page: URI, decode: (String) -> String): OverlayNaverPreview? {
-    return preview(readHeadMetadata(head), page, decode)
+    return parsePreview(head, page, OverlayProductPreview.product(page), readHeadMetadata(head), decode)
+  }
+
+  private fun parsePreview(head: String, page: URI, product: OverlayProductPreview.Product?, metadata: Map<String, String>,
+    decode: (String) -> String): OverlayNaverPreview? {
+    if (product == null) return preview(metadata, page, decode)
+    val scripts = script.findAll(head.replace(comments, "")).filter {
+      fields(it)["type"]?.trim().equals("application/ld+json", true)
+    }.map { it.groupValues[2] }.toList()
+    return OverlayProductPreview.preview(page, product, metadata, scripts, decode)
   }
 
   private fun preview(metadata: Map<String, String>, page: URI, decode: (String) -> String): OverlayNaverPreview? {
@@ -87,21 +104,35 @@ internal object OverlayLinkPreview {
   private fun nextPage(metadata: Map<String, String>, page: URI, decode: (String) -> String): URI? {
     val refresh = metadata["refresh"]?.let(decode)?.let(refreshTarget::matchEntire)?.groupValues?.get(1)
       ?.trim()?.trim('"', '\'')
-    val canonical = metadata["og:url"]?.let(decode)?.takeIf { page.host == "naver.me" }
+    val canonical = metadata["og:url"]?.let(decode)?.takeIf { page.host == "naver.me" || OverlayProductPreview.redirect(page) != null }
     return listOfNotNull(refresh, canonical).firstNotNullOfOrNull { target ->
-      absoluteUrl(page, target)?.toString()?.let(OverlayLinks::naverPreviewUri)?.takeUnless { it == page }
+      absoluteUrl(page, target)?.takeIf { it != page && allowedRedirect(page, it) }
     }
   }
 
-  fun naver(url: String): OverlayNaverPreview? = runCatching { fetchNaver(url) }.getOrNull()
+  private fun allowedPage(uri: URI) = uri.scheme.equals("https", true) && uri.rawUserInfo == null && uri.port in setOf(-1, 443) &&
+    (OverlayLinks.naverPreviewUri(uri.toString()) != null || OverlayProductPreview.shop(uri) != null)
 
-  private fun decode(value: String): String {
+  private fun allowedRedirect(from: URI, to: URI): Boolean {
+    if (!allowedPage(to)) return false
+    val shop = OverlayProductPreview.shop(from)
+    val destination = OverlayProductPreview.shop(to)
+    return when {
+      shop != null -> shop == destination
+      from.host.equals("naver.me", true) -> destination == null || destination == OverlayProductPreview.Shop.NAVER
+      else -> destination == null
+    }
+  }
+
+  fun load(url: String): OverlayNaverPreview? = runCatching { fetchPreview(url) }.getOrNull()
+
+  internal fun decode(value: String): String {
     val escaped = value.replace("<", "&lt;").replace(">", "&gt;")
     return Html.fromHtml(escaped, Html.FROM_HTML_MODE_LEGACY).toString()
   }
 
-  private fun fetchNaver(url: String): OverlayNaverPreview? {
-    var uri = OverlayLinks.naverPreviewUri(url) ?: return null
+  private fun fetchPreview(url: String): OverlayNaverPreview? {
+    var uri = URI(url).takeIf(::allowedPage) ?: return null
     val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(4000)
     val visited = mutableSetOf<URI>()
     repeat(6) {
@@ -118,13 +149,36 @@ internal object OverlayLinkPreview {
         when (connection.responseCode) {
           301, 302, 303, 307, 308 -> {
             val location = connection.getHeaderField("Location") ?: return null
-            uri = OverlayLinks.naverPreviewUri(uri.resolve(location).toString()) ?: return null
+            uri = uri.resolve(location).takeIf { allowedRedirect(uri, it) } ?: return null
           }
           200 -> {
             if (!connection.contentType.orEmpty().startsWith("text/html", ignoreCase = true)) return null
-            val head = connection.inputStream.bufferedReader(Charsets.UTF_8).use { readHead(it, deadline) }
+            val product = OverlayProductPreview.product(uri)
+            var earlyPreview: OverlayNaverPreview? = null
+            var earlyTarget: URI? = null
+            val head = connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+              readPage(reader, deadline, product == null) { candidate ->
+                if (product == null && uri.host != "naver.me") return@readPage false
+                val metadata = readHeadMetadata(candidate)
+                earlyTarget = nextPage(metadata, uri, ::decode)
+                if (product != null && earlyTarget == null && !metadata.containsKey("refresh")) {
+                  val preview = parsePreview(candidate, uri, product, metadata, ::decode)
+                  earlyPreview = preview?.takeIf { it.title != null && it.thumbnailUrl != null }
+                }
+                earlyTarget != null || earlyPreview != null
+              }
+            }
+            earlyPreview?.let { return it }
             val metadata = readHeadMetadata(head)
-            uri = nextPage(metadata, uri, ::decode) ?: return preview(metadata, uri, ::decode)
+            val next = earlyTarget ?: nextPage(metadata, uri, ::decode)
+            if (next != null) {
+              uri = next
+            } else {
+              if (OverlayProductPreview.redirect(uri) != null || metadata.containsKey("refresh") ||
+                uri.host == "naver.me" && metadata.containsKey("og:url") &&
+                absoluteUrl(uri, decode(metadata.getValue("og:url"))) != uri) return null
+              return parsePreview(head, uri, product, metadata, ::decode)
+            }
           }
           else -> return null
         }
@@ -133,16 +187,24 @@ internal object OverlayLinkPreview {
     return null
   }
 
-  private fun readHead(reader: Reader, deadline: Long): String {
+  internal fun readPage(reader: Reader, deadline: Long, headOnly: Boolean, complete: (String) -> Boolean): String {
     val buffer = CharArray(4096)
     val head = StringBuilder()
+    var nextCheck = 512
     while (head.length < maxHeadChars && System.nanoTime() < deadline) {
       val start = (head.length - 32).coerceAtLeast(0)
-      val count = reader.read(buffer, 0, minOf(buffer.size, maxHeadChars - head.length))
+      val count = try { reader.read(buffer, 0, minOf(buffer.size, maxHeadChars - head.length)) }
+      catch (error: IOException) { if (head.isEmpty()) throw error else break }
       if (count == -1) break
       head.append(buffer, 0, count)
-      val end = endOfHead.find(head, start) ?: continue
-      return head.substring(0, end.range.first)
+      if (headOnly) {
+        val end = endOfHead.find(head, start)
+        if (end != null) return head.substring(0, end.range.first)
+      }
+      if (head.length >= nextCheck) {
+        nextCheck = head.length * 2
+        if (complete(head.toString())) break
+      }
     }
     return head.toString()
   }

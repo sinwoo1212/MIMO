@@ -34,6 +34,7 @@ import {
 } from "../src/data/linkShare";
 import { shareTags, type ShareTag } from "../src/data/linkTags";
 import { normalizeUrl } from "../src/data/model";
+import { productSource, productTitle, sharedProductTitle } from "../src/data/productPreview";
 import { overlayShare } from "../src/data/overlayShare";
 import { createPhotoSender } from "../src/data/photoShare";
 import { discardPhoto, forgetIncomingPhoto, incomingPhoto, pickPhoto, type SharePhoto } from "../src/data/sharePhoto";
@@ -53,10 +54,15 @@ type Operation = "preview" | "save" | "send" | "share" | "pick";
 type Kind = "link" | "photo";
 
 async function fetchPreview(url: string, copiedTitle?: string) {
+  const page = new URL(url);
+  const product = productSource(page);
+  const shoppingCandidate = product || page.hostname === "naver.me";
+  if (shoppingCandidate) copiedTitle = sharedProductTitle(copiedTitle, page);
   let native: LinkMetadata | null | undefined;
-  if (isNaverPreviewPage(url) && overlayShare?.naverLinkPreview) {
+  const nativePreview = overlayShare?.linkPreview ?? (isNaverPreviewPage(url) ? overlayShare?.naverLinkPreview : undefined);
+  if ((product || isNaverPreviewPage(url)) && nativePreview) {
     try {
-      native = await overlayShare.naverLinkPreview(url);
+      native = await nativePreview(url);
     } catch {
       /* An older native receiver can still use the HTML preview. */
     }
@@ -66,7 +72,7 @@ async function fetchPreview(url: string, copiedTitle?: string) {
       ? undefined
       : await loadLinkPreview(url, fetch);
   return {
-    title: copiedTitle || native?.title || fetched?.title,
+    title: shoppingCandidate ? native?.title || fetched?.title || copiedTitle : copiedTitle || native?.title || fetched?.title,
     thumbnailUrl: native?.thumbnailUrl || fetched?.thumbnailUrl,
   };
 }
@@ -91,6 +97,9 @@ export default function SaveScreen() {
       /* Show manual input for invalid links. */
     }
   }
+  const initialPage = initialUrl ? new URL(initialUrl) : undefined;
+  const initialTitle = initialPage && (productSource(initialPage) || initialPage.hostname === "naver.me") &&
+    !productTitle(memory?.title, initialPage) ? undefined : memory?.title;
   const requestId = typeof shareRequest === "string" ? shareRequest : undefined;
   const initialPhoto = requestId ? incomingPhoto(requestId) : undefined;
   const initialError =
@@ -112,7 +121,7 @@ export default function SaveScreen() {
       requestId={requestId}
       photoError={shareError === "photo-read"}
       initialError={initialError}
-      initialTitle={memory?.title}
+      initialTitle={initialTitle}
       initialThumbnail={memory?.thumbnailUrl}
       copiedTitle={
         !memory && typeof sharedTitle === "string"
@@ -167,7 +176,7 @@ function SaveDraft({
   const [url, setUrl] = useState(initialUrl ?? "");
   const pastedLink = useRef<ReturnType<typeof parseSharedLink>>(undefined);
   const [title, setTitle] = useState(
-    initialTitle?.slice(0, 120) ?? copiedTitle ?? "",
+    initialTitle?.slice(0, 120) ?? "",
   );
   const [note, setNote] = useState("");
   const [tag, setTag] = useState<ShareTag>();
@@ -176,10 +185,11 @@ function SaveDraft({
       ? {
           url: initialUrl,
           source: linkSource(new URL(initialUrl)),
-          metadata: { title: copiedTitle, thumbnailUrl: initialThumbnail },
+          metadata: { title: initialTitle ?? copiedTitle, thumbnailUrl: initialThumbnail },
         }
       : undefined,
   );
+  const [loadingSharedPreview, setLoadingSharedPreview] = useState(!!initialUrl && !(initialThumbnail && initialTitle));
   const composed = useRef(false);
   const [selectedId, setSelectedId] = useState<string>();
   const [operation, setOperation] = useState<Operation>();
@@ -231,20 +241,24 @@ function SaveDraft({
   }, []);
 
   useEffect(() => {
-    if (!initialUrl || initialThumbnail) return;
+    if (!initialUrl || (initialThumbnail && initialTitle)) return;
     let active = true;
-    const result = fetchPreview(initialUrl, copiedTitle);
+    const result = fetchPreview(initialUrl, copiedTitle).then(metadata => ({
+      title: initialTitle || metadata.title,
+      thumbnailUrl: initialThumbnail || metadata.thumbnailUrl,
+    }));
     previewTask.current = { url: initialUrl, result };
     void result.then((metadata) => {
-      if (active)
-        setPreview((current) =>
-          current?.url === initialUrl ? { ...current, metadata } : current,
-        );
+      if (!active || previewTask.current?.result !== result) return;
+      setPreview((current) =>
+        current?.url === initialUrl ? { ...current, metadata } : current,
+      );
+      setLoadingSharedPreview(false);
     });
     return () => {
       active = false;
     };
-  }, [initialUrl, initialThumbnail, copiedTitle]);
+  }, [initialUrl, initialTitle, initialThumbnail, copiedTitle]);
   useEffect(() => {
     const stop = navigation.addListener("beforeRemove", (event) => {
       if (locked.current) event.preventDefault();
@@ -307,6 +321,7 @@ function SaveDraft({
         throw new Error("올바른 http 또는 https 링크를 입력해 주세요.");
       if (link.url !== preview?.url) setTitle("");
       previewTask.current = undefined;
+      setLoadingSharedPreview(false);
       Keyboard.dismiss();
       setUrl(link.url);
       if (paste) {
@@ -367,7 +382,7 @@ function SaveDraft({
           title,
           note,
           tag,
-          metadata: { ...metadata, title: metadata?.title || new URL(preview.url).hostname },
+          metadata,
         });
       } else return;
       Keyboard.dismiss();
@@ -414,6 +429,7 @@ function SaveDraft({
     changeStep("selfSave");
   }
   const label = recipientLabel(selectedFriend?.name);
+  const currentPreviewTitle = preview?.metadata?.title || preview?.source;
 
   return (
     <KeyboardAvoidingView
@@ -488,6 +504,8 @@ function SaveDraft({
                   value={url}
                   onChangeText={(value) => {
                     pastedLink.current = undefined;
+                      previewTask.current = undefined;
+                      setLoadingSharedPreview(false);
                     setUrl(value);
                     setPreview(undefined);
                     setTitle("");
@@ -521,7 +539,7 @@ function SaveDraft({
                       accessibilityLabel="링크 제목"
                       value={title}
                       onChangeText={setTitle}
-                      placeholder={preview.metadata?.title || new URL(preview.url).hostname}
+                      placeholder={currentPreviewTitle}
                       placeholderTextColor={colors.text}
                       maxLength={120}
                       editable={!busy}
@@ -535,8 +553,24 @@ function SaveDraft({
               ) : null}
             </>
           )}
+          {kind === "link" && preview && loadingSharedPreview && (
+            <AppText accessibilityLiveRegion="polite" style={s.caption}>
+              링크 정보를 불러오는 중이에요.
+            </AppText>
+          )}
           {step === "friends" && (
             <>
+              {kind === "link" && preview && (
+                <View style={s.previewCard}>
+                  <MemoryPhoto url={preview.metadata?.thumbnailUrl} style={s.thumbnail} />
+                  <View style={s.previewText}>
+                    <AppText weight="semibold" numberOfLines={2}>
+                      {title.trim() || currentPreviewTitle}
+                    </AppText>
+                    <AppText style={s.caption} numberOfLines={1}>{preview.source}</AppText>
+                  </View>
+                </View>
+              )}
               <View style={s.friendList}>
                 {app.friends.map((friend) => (
                   <Touch
@@ -667,7 +701,7 @@ function SaveDraft({
                     링크 제목
                   </AppText>
                   <View style={s.previewCard}>
-                    {copiedLinkIntent && (
+                    {(copiedLinkIntent || preview.metadata?.thumbnailUrl) && (
                       <MemoryPhoto
                         url={preview.metadata?.thumbnailUrl}
                         style={s.thumbnail}
@@ -678,8 +712,8 @@ function SaveDraft({
                         accessibilityLabel="링크 제목"
                         value={title}
                         onChangeText={setTitle}
-                        placeholder={preview.metadata?.title || new URL(preview.url).hostname}
-                        placeholderTextColor={colors.muted}
+                        placeholder={currentPreviewTitle}
+                        placeholderTextColor={preview.metadata?.title ? colors.text : colors.muted}
                         maxLength={120}
                         editable={!busy}
                         style={[s.linkTitle, s.composeTitle]}

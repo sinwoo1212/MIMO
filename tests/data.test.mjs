@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createLink, emptyData, normalizeUrl, parseData, refreshSavedNaverPreview, searchLinks } from '../src/data/model.ts';
+import { createLink, emptyData, normalizeUrl, parseData, refreshSavedLinkPreview, refreshSavedNaverPreview, searchLinks } from '../src/data/model.ts';
 import { readLinkMetadata } from '../src/data/linkMetadata.ts';
+import { memoryFromShare, searchMemories } from '../src/data/memorySearch.ts';
 import { createRepository } from '../src/data/repository.ts';
 import { loadLinkPreview } from '../src/data/linkPreview.ts';
 import { createShareInbox } from '../src/data/pendingShare.ts';
@@ -181,6 +182,184 @@ test('YouTube short links fetch public video metadata without forwarding unrelat
     return Response.json({ title: '예고편', thumbnail_url: 'https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg' });
   });
   assert.deepEqual(metadata, { title: '예고편', thumbnailUrl: 'https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg' });
+});
+
+const shopHtml = body => new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+const musinsaProduct = 'https://www.musinsa.com/products/996177';
+const musinsaImage = 'https://image.msscdn.net/images/goods_img/20190327/996177/996177_17845258066104_500.jpg';
+const naverProduct = 'https://smartstore.naver.com/ovwmnutrition/products/13689599029';
+const naverImage = 'https://shop-phinf.pstatic.net/20260902_281/1788321371105St8QP_JPEG/44736600207278167_2035049260.jpg?type=o1000';
+const coupangProduct = 'https://www.coupang.com/vp/products/6896055252?itemId=1&vendorItemId=2';
+const coupangImage = 'https://thumbnail9.coupangcdn.com/thumbnails/remote/q89/image/vendor_inventory/product.jpg';
+const og = (title, image) => `<meta property="og:title" content="${title}"><meta property="og:image" content="${image}">`;
+
+test('shop previews carry verified metadata into both saved and received memory cards', async () => {
+  for (const [url, thumbnailUrl, title, source] of [
+    [musinsaProduct, musinsaImage, '릴렉스 핏 크루 넥 티셔츠', '무신사'],
+    [naverProduct, naverImage, '스마트스토어 상품 이름', '네이버 쇼핑'],
+    ['https://search.shopping.naver.com/catalog/45604444705', 'https://shopping-phinf.pstatic.net/main_4560444/product.jpg', '카탈로그 상품 이름', '네이버 쇼핑'],
+    [coupangProduct, coupangImage, '쿠팡 상품 이름', '쿠팡'],
+  ]) {
+    const metadata = await loadLinkPreview(url, async requested => {
+      assert.equal(requested, url);
+      return shopHtml(`<head>${og(title, thumbnailUrl)}</head>`);
+    });
+    assert.deepEqual(metadata, { title, thumbnailUrl });
+    const saved = createLink(url, '', [], 'saved', now, metadata);
+    assert.equal(saved.source, source);
+    const restored = parseData(JSON.stringify({ ...emptyData(), links: [saved] })).links;
+    assert.deepEqual(restored, [saved]);
+    const remote = memoryFromShare({ id: 'share', room_id: 'room', sender_id: 'sender', created_at: now,
+      link_data: { url, ...metadata } }, 'recipient');
+    assert.equal(remote.thumbnailUrl, thumbnailUrl);
+    assert.deepEqual(searchMemories([saved, remote], title), [saved, remote]);
+  }
+});
+
+test('live Musinsa and Smart Store metadata samples produce the public product previews', () => {
+  const musinsaTitle = '무신사 스탠다드(MUSINSA STANDARD) 릴렉스 핏 크루 넥 티셔츠 [화이트]';
+  const naverTitle = '압도 뉴트리션 에너지 드링크 355ml, 24개 : 압도 뉴트리션';
+  assert.deepEqual(readLinkMetadata(`<head><link rel="canonical" href="${musinsaProduct}">
+    ${og(`${musinsaTitle} - 사이즈 &amp; 후기 | 무신사`, musinsaImage)}</head>`, musinsaProduct),
+  { title: musinsaTitle, thumbnailUrl: musinsaImage });
+  assert.deepEqual(readLinkMetadata(`<head>${og(naverTitle, naverImage)}</head>`, naverProduct),
+    { title: naverTitle, thumbnailUrl: naverImage });
+});
+
+test('Naver shared product uses complete metadata from the first bytes of a large or interrupted page', async () => {
+  const short = 'https://naver.me/GVV6IQtW';
+  const product = 'https://smartstore.naver.com/jrosa/products/2442954911?nl-query=%EB%B0%98%EC%A7%80';
+  const title = '14k 할로우 컷팅 반지 가드링 실반지 : 제이로사';
+  const thumbnailUrl = 'https://shop-phinf.pstatic.net/20240925_155/1727236470913m4PQ3_JPEG/1798405050282408_1730230803.jpg?type=o1000';
+  const html = '<head>' + ' '.repeat(500) + og(title, thumbnailUrl);
+  let cancelled = false;
+  const fetchPage = async url => {
+    if (url === short) return new Response(null, { status: 302, headers: { Location: product } });
+    assert.equal(url, product);
+    const body = new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode(html)); },
+      cancel() { cancelled = true; },
+    });
+    return shopHtml(body);
+  };
+  assert.deepEqual(await loadLinkPreview(short, fetchPage), { title, thumbnailUrl });
+  assert.ok(cancelled);
+
+  let reads = 0;
+  const partial = new ReadableStream({ pull(controller) {
+    if (reads++ === 0) controller.enqueue(new TextEncoder().encode(`<head><meta property="og:title" content="${title}">`));
+    else controller.error(new Error('response interrupted'));
+  } });
+  assert.deepEqual(await loadLinkPreview(product, async () => shopHtml(partial)), { title });
+});
+
+test('Expo Android follows the redirect response for an individual Naver Brand Store product', async () => {
+  const short = 'https://naver.me/IFEy7qAM';
+  const product = 'https://brand.naver.com/hyereslor/products/10838216235?nl-query=%EB%B0%98%EC%A7%80';
+  const title = '[N배송][이에르로르 BEST] 수브니 실버(C) 트위스트 슬림 반지 HL6R49648C9 : 이에르로르';
+  const thumbnailUrl = 'https://shop-phinf.pstatic.net/20251121_62/17637171956014i2nA_JPEG/26181346678907137_1005478998.jpg?type=o1000';
+  const requests = [];
+  const metadata = await loadLinkPreview(short, async url => {
+    requests.push(url);
+    if (url === short) {
+      const response = new Response(null, { status: 302, headers: { Location: product } });
+      // Expo Android reports the 302 status itself as `redirected` in manual mode.
+      Object.defineProperty(response, 'redirected', { value: true });
+      return response;
+    }
+    assert.equal(url, product);
+    return shopHtml(`<head>${og(title, thumbnailUrl)}</head>`);
+  });
+  assert.deepEqual(requests, [short, product]);
+  assert.deepEqual(metadata, { title, thumbnailUrl });
+  assert.equal(createLink(short, '', [], 'saved', now, metadata).url, short);
+});
+
+test('the necklace in the Android share screenshot keeps its Naver Shopping title and product photo', async () => {
+  const short = 'https://naver.me/5re0j06g';
+  const product = 'https://smartstore.naver.com/lovelyplay/products/8158675743';
+  const title = '은목걸이 줄 눈꽃 이태리 체인 김고은목걸이 팡파르 : 미녀놀이터';
+  const thumbnailUrl = 'https://shop-phinf.pstatic.net/20260601_28/1780301513338MKlUU_PNG/8337652144711948_492859931.png?type=o1000';
+  const metadata = await loadLinkPreview(short, async url => {
+    if (url === short) return new Response(null, { status: 302, headers: { Location: product } });
+    assert.equal(url, product);
+    return shopHtml(`<head>${og(title, thumbnailUrl)}</head>`);
+  });
+  assert.deepEqual(metadata, { title, thumbnailUrl });
+  const saved = createLink(short, '', [], 'saved', now, metadata);
+  assert.deepEqual([saved.url, saved.title, saved.thumbnailUrl], [short, title, thumbnailUrl]);
+});
+
+test('product JSON-LD fills missing fields from the current product and ignores unrelated candidates', async () => {
+  const recommended = { '@type': 'Product', url: '/products/44', name: '추천 상품', image: musinsaImage };
+  const current = { '@type': ['Thing', 'Product'], url: musinsaProduct, name: '현재 상품',
+    image: [{ url: 'https://image.msscdn.net/mfile_s01/_brand/logo.png' }, { contentUrl: musinsaImage }] };
+  const ld = value => `<script type="application/ld+json">${JSON.stringify(value)}</script>`;
+  const metadata = await loadLinkPreview(musinsaProduct, async () => shopHtml(`<head>${og('무신사', 'https://image.msscdn.net/logo.png')}
+    <script type="application/ld+json">invalid JSON</script></head><body>${ld([{ '@graph': [recommended, current] }])}</body>`));
+  assert.deepEqual(metadata, { title: '현재 상품', thumbnailUrl: musinsaImage });
+  assert.deepEqual(readLinkMetadata(`<head>${ld(recommended)}</head>`, musinsaProduct), {});
+  assert.deepEqual(readLinkMetadata(`<head>${ld([{ ...current, url: undefined }, { ...recommended, url: undefined }])}</head>`, musinsaProduct), {});
+  assert.deepEqual(readLinkMetadata(`<head>${og('공개 상품명', 'https://image.msscdn.net/logo.png')}${ld(current)}</head>`, musinsaProduct),
+    { title: '공개 상품명', thumbnailUrl: musinsaImage });
+  assert.deepEqual(readLinkMetadata(`<head>${ld({ '@type': 'Product', url: coupangProduct.replace('itemId=1', 'itemId=99'),
+    name: '다른 옵션', image: coupangImage })}</head>`, coupangProduct), {});
+});
+
+test('shop short links require a supported destination and keep the original URL on save', async () => {
+  for (const [short, product, thumbnailUrl, title] of [
+    ['https://naver.me/Gy3RwvLG', naverProduct, naverImage, '스마트스토어 상품'],
+    ['https://link.coupang.com/a/gs6sekkGrs', coupangProduct, coupangImage, '쿠팡 상품'],
+    ['https://link.coupang.com/re/AFFSDP?pageKey=6896055252', coupangProduct, coupangImage, '쿠팡 상품'],
+  ]) {
+    const seen = [];
+    const metadata = await loadLinkPreview(short, async url => {
+      seen.push(url);
+      if (url === short) return short.includes('naver.me')
+        ? shopHtml(`<head>${og('리다이렉트 페이지', naverImage)}<meta property="og:url" content="${product}"></head>`)
+        : new Response(null, { status: 302, headers: { Location: product } });
+      return shopHtml(`<head>${og(title, thumbnailUrl)}</head>`);
+    });
+    assert.deepEqual(seen, [short, product]);
+    assert.deepEqual(metadata, { title, thumbnailUrl });
+    assert.equal(createLink(short, '', [], 'saved', now, metadata).url, short);
+  }
+  for (const badTarget of ['https://www.coupang.com/', 'https://smartstore.naver.com/',
+    'https://map.naver.com/p/entry/place/1', naverProduct, 'https://www.coupang.com.evil.test/vp/products/1']) {
+    let requests = 0;
+    assert.equal(await loadLinkPreview('https://link.coupang.com/a/abc', async () => {
+      requests++;
+      return new Response(null, { status: 302, headers: { Location: badTarget } });
+    }), undefined);
+    assert.equal(requests, 1);
+  }
+  assert.equal(await loadLinkPreview('https://naver.me/Gy3RwvLG', async () => shopHtml(`<head>${og('상품 공통 제목', naverImage)}
+    <meta property="og:url" content="https://smartstore.naver.com/"></head>`)), undefined);
+});
+
+test('non-product pages, login or blocked responses leave the link usable', async () => {
+  for (const url of ['https://www.musinsa.com/', 'https://www.musinsa.com/search/goods', 'https://smartstore.naver.com/main',
+    'https://www.coupang.com/np/search?q=shirt', 'https://www.coupang.com/vp/products/123/category']) {
+    let requested = false;
+    assert.equal(await loadLinkPreview(url, async () => { requested = true; return shopHtml(''); }), undefined);
+    assert.equal(requested, false);
+  }
+  assert.equal(await loadLinkPreview(coupangProduct, async () => new Response(null, { status: 403 })), undefined);
+  assert.deepEqual(readLinkMetadata(`<head><title>로그인 : 네이버</title>${og('이전 상품', naverImage)}</head>`, naverProduct), {});
+  assert.deepEqual(readLinkMetadata(`<head><link rel="canonical" href="/main">${og('스토어 문구', naverImage)}</head>`, naverProduct), {});
+  assert.deepEqual(parseSharedLink([{ shareType: 'text', value: `쿠팡을 추천합니다!\n실제 공유 상품명\n${coupangProduct}` }]),
+    { url: coupangProduct, title: '실제 공유 상품명' });
+  assert.equal(createLink(coupangProduct, '', [], 'saved', now).title, '쿠팡');
+});
+
+test('re-saving a shop link fills missing pieces and preserves existing title and photo', () => {
+  const link = { ...createLink(naverProduct, '', [], 'saved', now), thumbnailUrl: 'https://shop-phinf.pstatic.net/static/default_image.png' };
+  const metadata = { title: '새 상품 이름', thumbnailUrl: naverImage };
+  assert.deepEqual(refreshSavedLinkPreview(link, '', metadata), { ...link, ...metadata });
+  assert.deepEqual(refreshSavedLinkPreview({ ...link, title: '직접 저장한 상품 이름', thumbnailUrl: naverImage }, '',
+    { ...metadata, thumbnailUrl: 'https://shop-phinf.pstatic.net/other.jpg' }), { ...link, title: '직접 저장한 상품 이름', thumbnailUrl: naverImage });
+  const short = createLink('https://naver.me/Gy3RwvLG', '네이버플러스 스토어', [], 'short', now);
+  assert.deepEqual(refreshSavedLinkPreview(short, '', metadata), { ...short, ...metadata });
 });
 test('search uses real saved title and URL, ignoring case and outer spaces', () => {
   const items = [createLink('https://example.com', '우리 여행', [], 'a', now)];

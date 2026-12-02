@@ -49,6 +49,13 @@ internal object OverlayLinks {
   fun sharedLink(text: String?, subject: String? = null, title: String? = null): OverlaySharedLink? {
     val body = text?.take(32768) ?: return null
     val (url, start) = firstLink(body) ?: return null
+    val page = URI(url)
+    if (OverlayProductPreview.shop(page) != null) {
+      val bodyTitle = body.take(start).lineSequence().firstNotNullOfOrNull {
+        OverlayProductPreview.sharedTitle(it.trim().trimEnd('(', '（'), page)
+      }
+      return OverlaySharedLink(url, OverlayProductPreview.sharedTitle(subject, page) ?: bodyTitle ?: OverlayProductPreview.sharedTitle(title, page))
+    }
     if (naverPreviewUri(url) == null) return OverlaySharedLink(url, null)
     val bodyTitle = body.take(start).lineSequence()
       .map { it.replace(whitespace, " ").trim().trimEnd('(', '（').trimEnd().replace(addressSuffix, "") }

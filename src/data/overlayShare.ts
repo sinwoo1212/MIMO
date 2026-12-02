@@ -10,5 +10,6 @@ type OverlayShare = {
   acknowledge(userId: string, id: string): Promise<void>;
   preview(): Promise<boolean>;
   naverLinkPreview?(url: string): Promise<LinkMetadata | null>;
+  linkPreview?(url: string): Promise<LinkMetadata | null>;
 };
 export const overlayShare = Platform.OS === 'android' ? NativeModules.MimoOverlayShare as OverlayShare | undefined : undefined;
