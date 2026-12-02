@@ -6,9 +6,28 @@ import { memoryFromShare, searchMemories } from '../src/data/memorySearch.ts';
 import { createRepository } from '../src/data/repository.ts';
 import { loadLinkPreview } from '../src/data/linkPreview.ts';
 import { createShareInbox } from '../src/data/pendingShare.ts';
+import { shareTags } from '../src/data/linkTags.ts';
+import { suggestLinkTag } from '../src/data/shareSuggestions.ts';
 import { isCopiedLinkPath, isSharingPath, parseSharedLink } from '../src/data/sharedLink.ts';
 
 const now = '2026-11-23T00:00:00.000Z';
+test('link tag recommendations prioritize the shared page over incidental words', async () => {
+  assert.equal(suggestLinkTag('https://youtu.be/aqz-KE-bpKQ', { title: '카페에서 찍은 신제품 구매 후기' }), shareTags[2]);
+  assert.equal(suggestLinkTag('https://www.coupang.com/vp/products/1234', { title: '카페 동영상' }), shareTags[0]);
+  assert.equal(suggestLinkTag('https://map.naver.com/p/entry/place/1', { title: '한정 제품 판매' }), shareTags[1]);
+  assert.equal(suggestLinkTag('https://example.com/venue', { description: '제주 베이커리' }), shareTags[1]);
+  assert.equal(suggestLinkTag('https://example.com/venue', { title: '제주 베이커리', description: '온라인 구매' }), shareTags[1]);
+  assert.equal(suggestLinkTag('https://example.com/mixed', { title: '카페 상품' }), undefined);
+  assert.equal(suggestLinkTag('https://example.com/unknown'), undefined);
+  const short = 'https://naver.me/GVV6IQtW';
+  const product = 'https://smartstore.naver.com/jrosa/products/2442954911';
+  let pageInfo;
+  const metadata = await loadLinkPreview(short, async page => page === short
+    ? new Response(null, { status: 302, headers: { Location: product } })
+    : new Response('<head><meta property="og:type" content="article"><meta property="og:title" content="제이로사 반지"></head>',
+      { headers: { 'Content-Type': 'text/html' } }), info => { pageInfo = info; });
+  assert.equal(suggestLinkTag(short, { ...metadata, ...pageInfo }), shareTags[0]);
+});
 test('new user has no seeded content or profile', () => {
   const data = parseData(null);
   assert.deepEqual(data.links, []);

@@ -48,7 +48,8 @@ async function readPreviewText(body: Response['body'], limit: number, complete?:
   return text + decoder.decode();
 }
 
-export async function loadLinkPreview(url: string, fetchPage: FetchPage): Promise<LinkMetadata | undefined> {
+export async function loadLinkPreview(url: string, fetchPage: FetchPage,
+  onPage?: (info: { resolvedUrl: string; description?: string; pageType?: string }) => void): Promise<LinkMetadata | undefined> {
   if (!isPreviewPage(url)) return undefined;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 3500);
@@ -104,7 +105,10 @@ export async function loadLinkPreview(url: string, fetchPage: FetchPage): Promis
       });
       const preview = earlyPreview ?? readLinkPreviewPage(html, page);
       if (!preview.nextPage && Object.keys(preview.metadata).length) metadata = preview.metadata;
-      if (!preview.nextPage) break;
+      if (!preview.nextPage) {
+        onPage?.({ resolvedUrl: page, description: preview.description, pageType: preview.pageType });
+        break;
+      }
       page = preview.nextPage;
     }
   } catch {

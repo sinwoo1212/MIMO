@@ -93,7 +93,7 @@ export function previewThumbnail(value: unknown, base?: string) {
   return url.href;
 }
 
-export function readLinkPreviewPage(html: string, pageUrl: string): { metadata: LinkMetadata; nextPage?: string } {
+export function readLinkPreviewPage(html: string, pageUrl: string): { metadata: LinkMetadata; nextPage?: string; description?: string; pageType?: string } {
   const meta = new Map<string, string>();
   const page = new URL(pageUrl);
   const product = productPage(page);
@@ -137,8 +137,10 @@ export function readLinkPreviewPage(html: string, pageUrl: string): { metadata: 
   const nextPage = naver || redirect || product ? [refresh, host === 'naver.me' || redirect ? meta.get('og:url') : undefined]
     .map(value => value ? publicPreviewUrl(value, pageUrl) : undefined)
     .find(value => value && value.href !== pageUrl && isPreviewRedirect(page, value))?.href : undefined;
+  const description = (meta.get('og:description') || meta.get('description'))?.slice(0, 500);
+  const pageType = meta.get('og:type');
   if (product) return { metadata: refresh ? {} : readProductMetadata(page, product, meta, pageTitle, canonical, scripts,
-    value => previewThumbnail(value, pageUrl)), nextPage };
+    value => previewThumbnail(value, pageUrl)), nextPage, description, pageType };
   const shortTarget = host === 'naver.me' && meta.get('og:url');
   if (redirect || refresh || (shortTarget && publicPreviewUrl(shortTarget, pageUrl)?.href !== pageUrl)) return { metadata: {}, nextPage };
   const title = [meta.get('og:title'), meta.get('twitter:title'), pageTitle]
@@ -155,7 +157,7 @@ export function readLinkPreviewPage(html: string, pageUrl: string): { metadata: 
       return !!source && naverPlacePhotoHost.test(publicPreviewUrl(source)?.hostname ?? '');
     });
   const metadata = naver ? { ...(title ? { title } : {}), ...(thumbnailUrl ? { thumbnailUrl } : {}) } : { title, thumbnailUrl };
-  return { metadata, nextPage };
+  return { metadata, nextPage, description, pageType };
 }
 
 export function readLinkMetadata(html: string, pageUrl: string): LinkMetadata {
