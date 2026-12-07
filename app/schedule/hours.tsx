@@ -73,7 +73,7 @@ export default function ScheduleHoursScreen() {
         const id = proposalIdFor(roomId, date);
         const zone = target.scheduleTimeZone ?? (new Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
         const localKey = target.memory.sharedMemoryId
-          ? data.links.find(link => link.url === target.memory.url)?.id
+          ? data.links.find(link => link.url === target.memory.url)?.id ?? target.memory.id
           : target.memory.id;
         const result = await scheduleService.shareLinked(id, roomId, scheduleMemory(target.memory), date, zone, choices, {
           sharedMemoryId: target.memory.sharedMemoryId, localKey, previousId: target.previousScheduleId,
@@ -121,13 +121,12 @@ export default function ScheduleHoursScreen() {
             }} style={({ pressed }) => [s.hour, past && s.past, selected && s.selected, pressed && { opacity: 0.75 }]}>
             <AppText weight="bold" style={[s.hourText, past && s.dim, selected && s.white]}>{hourLabel(item)}</AppText>
             {selected && <AppText weight="semibold" style={[s.indicator, s.white]}>선택됨</AppText>}
-            {past && <AppText style={[s.indicator, s.dim]}>지난 시간</AppText>}
           </Pressable>;
         }} />
-      <View style={s.footer}>
+      <View style={[s.footer, { paddingBottom: Math.max(0, 30 - insets.bottom) }]}>
         {!!error && <AppText accessibilityRole="alert" style={s.error}>{error}</AppText>}
         <AppText accessibilityLiveRegion="polite" style={s.count}>선택한 시간 <AppText weight="semibold" style={s.countValue}>{choices.length}개</AppText></AppText>
-        <ActionButton title={busy ? '공유하는 중…' : '내 가능 시간 공유하기'} onPress={() => { void share(recipient); }} disabled={!canSubmit} />
+        <ActionButton title="내 가능 시간 공유하기" onPress={() => { void share(recipient); }} disabled={!canSubmit} />
       </View>
     </> : <View style={s.empty}>
       {proposal && !fetchError ? <Loading /> : <EmptyState title={fetchError || '먼저 날짜를 정해주세요.'}>
@@ -163,21 +162,21 @@ export default function ScheduleHoursScreen() {
 }
 
 const s = StyleSheet.create({
-  dateRow: { minHeight: 58, paddingHorizontal: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  date: { fontSize: 16, lineHeight: 22, flexShrink: 1 },
+  dateRow: { minHeight: 56, paddingHorizontal: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  date: { fontSize: 15, lineHeight: 21, flexShrink: 1 },
   dateButton: { minWidth: 88, backgroundColor: colors.surface, borderRadius: 18, paddingHorizontal: 10 },
   dateButtonText: { fontSize: 13, lineHeight: 18 },
   list: { flex: 1 },
-  listContent: { paddingHorizontal: 24, paddingTop: 4, paddingBottom: 12, gap: 8 },
+  listContent: { paddingHorizontal: 24, paddingTop: 4, paddingBottom: 16, gap: 8 },
   hour: { minHeight: 68, backgroundColor: colors.surface, paddingHorizontal: 18, borderRadius: 18, borderWidth: 1,
     borderColor: scheduleColors.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  hourText: { fontSize: 20, lineHeight: 28 },
+  hourText: { fontSize: 18, lineHeight: 25 },
   selected: { backgroundColor: colors.text, borderColor: colors.text },
   white: { color: colors.surface },
   past: { backgroundColor: scheduleColors.background },
   dim: { color: scheduleColors.caption },
   indicator: { fontSize: 13, lineHeight: 18 },
-  footer: { borderTopWidth: 1, borderColor: scheduleColors.line, paddingHorizontal: 24, paddingTop: 12, paddingBottom: 10, gap: 9 },
+  footer: { borderTopWidth: 1, borderColor: scheduleColors.line, paddingHorizontal: 24, paddingTop: 12, gap: 10 },
   count: { textAlign: 'center', fontSize: 13, lineHeight: 18, color: scheduleColors.caption },
   countValue: { fontSize: 13, lineHeight: 18 },
   error: { color: colors.error, textAlign: 'center' },

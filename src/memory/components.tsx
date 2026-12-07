@@ -10,8 +10,10 @@ import type { ScheduleMemory } from './scheduleService';
 
 const backIcon = require('../../assets/onboarding/back.svg');
 const placeholder = require('../../assets/figma/save-link.svg');
-const calendar = require('../../assets/figma/calendar.svg');
-export const scheduleColors = { background: colors.background, disabled: '#E8E9ED', caption: '#606773', dim: '#A9AFBA', line: '#E1E3E8' };
+const calendar = require('../../assets/figma/schedule-button-calendar.svg');
+const previousMonth = require('../../assets/figma/schedule-chevron-left.svg');
+const nextMonth = require('../../assets/figma/schedule-chevron-right.svg');
+export const scheduleColors = { background: colors.background, disabled: '#E8E9ED', caption: '#60656E', dim: '#B7BAC1', line: '#E8E9ED' };
 
 export function MemoryScreen({ title, action, onBack, children }: PropsWithChildren<{ title: string; action?: ReactNode; onBack?(): void }>) {
   return <SafeAreaView style={s.screen} edges={['top', 'left', 'right', 'bottom']}>
@@ -38,7 +40,7 @@ export function ActionButton({ title, onPress, disabled = false, secondary = fal
 }
 
 export function Chevron({ next = false }: { next?: boolean }) {
-  return <Image source={backIcon} accessible={false} style={[s.chevron, next && s.next]} contentFit="contain" />;
+  return <Image source={next ? nextMonth : previousMonth} accessible={false} style={s.chevron} contentFit="contain" />;
 }
 
 export function MemoryPhoto({ url, style, contain = false }: { url?: string; style?: StyleProp<ViewStyle>; contain?: boolean }) {
@@ -64,8 +66,8 @@ export function MemorySummary({ memory, peer, compact = false }: { memory: Sched
   return <View style={[s.summary, compact && s.compact]}>
     <MemoryPhoto url={memory.thumbnailUrl} style={[s.miniPhoto, compact && s.compactPhoto]} />
     <View style={s.summaryText}>
-      <AppText style={s.caption} numberOfLines={1}>{peer ? peer + '님과 함께 · ' : ''}{memory.source}</AppText>
-      <AppText weight="semibold" numberOfLines={2} style={s.summaryTitle}>{memory.title}</AppText>
+      <AppText weight="medium" style={s.caption} numberOfLines={1}>{peer ? peer + '님과 함께 · ' : ''}{memory.source}</AppText>
+      <AppText weight="semibold" numberOfLines={2} style={[s.summaryTitle, compact && s.compactTitle]}>{memory.title}</AppText>
     </View>
   </View>;
 }
@@ -76,7 +78,6 @@ const s = StyleSheet.create({
   headerWithAction: { gap: 0 },
   heading: { flex: 1, fontSize: 22, lineHeight: 31 },
   chevron: { width: 20, height: 20 },
-  next: { transform: [{ rotate: '180deg' }] },
   button: { minHeight: 54, paddingHorizontal: 18, paddingVertical: 12, borderRadius: 18, backgroundColor: colors.text, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8 },
   secondary: { backgroundColor: colors.surface },
   disabled: { backgroundColor: scheduleColors.disabled },
@@ -85,10 +86,11 @@ const s = StyleSheet.create({
   photo: { overflow: 'hidden', backgroundColor: scheduleColors.disabled, alignItems: 'center', justifyContent: 'center' },
   placeholder: { width: 24, height: 24, opacity: 0.65 },
   summary: { minHeight: 91, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 20, backgroundColor: colors.surface },
-  compact: { minHeight: 72, paddingVertical: 12 },
+  compact: { minHeight: 72, paddingVertical: 12, borderRadius: 18 },
   miniPhoto: { width: 52, height: 52, borderRadius: 12 },
   compactPhoto: { width: 48, height: 48 },
   summaryText: { flex: 1, gap: 4 },
-  caption: { fontSize: 12, lineHeight: 17, color: scheduleColors.caption },
-  summaryTitle: { fontSize: 16, lineHeight: 21 },
+  caption: { fontSize: 11, lineHeight: 15, color: scheduleColors.caption },
+  summaryTitle: { fontSize: 14, lineHeight: 20 },
+  compactTitle: { fontSize: 13, lineHeight: 18 },
 });
