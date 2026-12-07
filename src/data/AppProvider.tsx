@@ -10,6 +10,8 @@ import type { LinkMetadata } from './linkMetadata';
 import { mergeSharedLink, type ShareDraft } from './linkShare';
 import { screenshotMemory, type Screenshot } from './screenshot';
 import type { ShareTag } from './linkTags';
+import { parseMapLink } from './mapLinks';
+import { useMapPlaceSync } from './useMapPlaceSync';
 
 type Context = {
   data: AppData; ready: boolean; loadError: string; retry(): void;
@@ -17,6 +19,7 @@ type Context = {
   saveLink(url: string, title: string, metadata?: LinkMetadata, note?: string, tag?: ShareTag): Promise<void>;
   saveSharedLink(draft: ShareDraft & { tag: ShareTag }): Promise<void>;
   saveScreenshot(screenshot: Screenshot, tag?: ShareTag): Promise<void>;
+  importSavedMapMemory(id: string): Promise<void>;
   setName(name: string): Promise<void>;
   setConfirmExternalLinks(value: boolean): Promise<void>;
 };
@@ -37,32 +40,45 @@ export function AppProvider({ children }: PropsWithChildren) {
     });
   }, [repository]);
   useEffect(retry, [retry]);
+  useMapPlaceSync(userId, ready, data.links, chat.chats);
   const value = useMemo<Context>(() => ({
     data: { ...data, links: data.links.filter(link => visibleToAccount(link, userId)) }, ready, loadError, retry,
     friends: social.friends, conversations: chat.chats.map(room => ({ id: room.id, title: chatTitle(room) })), notices: social.notices,
     async saveLink(url, title, metadata, note, tag) {
       const now = new Date().toISOString();
       const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const owner = userId && parseMapLink(url) ? userId : undefined;
       setData(await repository.update(current => {
-        const existing = current.links.find(link => link.url === url);
+        const visible = current.links.filter(link => visibleToAccount(link, userId));
+        const existing = visible.find(link => link.url === url);
         const refreshed = existing && refreshSavedLinkPreview(existing, title, metadata);
-        if (refreshed && refreshed !== existing) {
+        if (refreshed && (refreshed !== existing || (owner && !refreshed.savedBy))) {
           const updated = tag ? mergeSharedLink(refreshed, tag, note ?? refreshed.note ?? '') : refreshed;
-          return { ...current, links: current.links.map(link => link === existing ? updated : link) };
+          return { ...current, links: current.links.map(link => link === existing ? { ...updated, ...(owner && { savedBy: owner }) } : link) };
         }
-        const link = createLink(url, title, current.links, id, now, metadata, note);
+        const link = { ...createLink(url, title, visible, id, now, metadata, note), ...(owner && { savedBy: owner }) };
         return { ...current, links: [tag ? { ...link, tags: [tag] } : link, ...current.links] };
       }));
     },
     async saveSharedLink({ url, title, metadata, note, tag }) {
+      const owner = userId && parseMapLink(url) ? userId : undefined;
       setData(await repository.update(current => {
-        const existing = current.links.find(link => link.url === url);
+        const visible = current.links.filter(link => visibleToAccount(link, userId));
+        const existing = visible.find(link => link.url === url);
         if (existing) {
           const updated = mergeSharedLink(refreshSavedLinkPreview(existing, title, metadata), tag, note);
-          return { ...current, links: current.links.map(link => link === existing ? updated : link) };
+          return { ...current, links: current.links.map(link => link === existing ? { ...updated, ...(owner && { savedBy: owner }) } : link) };
         }
-        const link = createLink(url, title, current.links, `${Date.now()}-${Math.random().toString(36).slice(2)}`, new Date().toISOString(), metadata, note);
-        return { ...current, links: [{ ...link, tags: [tag] }, ...current.links] };
+        const link = createLink(url, title, visible, `${Date.now()}-${Math.random().toString(36).slice(2)}`, new Date().toISOString(), metadata, note);
+        return { ...current, links: [{ ...link, tags: [tag], ...(owner && { savedBy: owner }) }, ...current.links] };
+      }));
+    },
+    async importSavedMapMemory(id) {
+      if (!userId) throw new Error('로그인 후 다시 시도해 주세요.');
+      setData(await repository.update(current => {
+        const memory = current.links.find(link => link.id === id);
+        if (!memory || memory.savedBy || !parseMapLink(memory.url)) return current;
+        return { ...current, links: current.links.map(link => link === memory ? { ...link, savedBy: userId } : link) };
       }));
     },
     async saveScreenshot(screenshot, tag) {

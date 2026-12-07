@@ -1,46 +1,26 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
-import {
-  FlatList,
-  Keyboard,
-  Modal,
-  Pressable,
-  StyleSheet,
-  TextInput,
-  View,
-  useWindowDimensions,
-} from "react-native";
+import { FlatList, Keyboard, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "../../src/auth/AuthProvider";
 import { chatService, useChats } from "../../src/chat/ChatProvider";
-import { chatTitle, directChat } from "../../src/chat/model";
-import { readMessageHistory } from "../../src/chat/sync";
-import type { Message } from "../../src/chat/types";
-import {
-  AppText,
-  Button,
-  EmptyState,
-  Icon,
-  Loading,
-  Screen,
-  Touch,
-} from "../../src/components/ui";
+import { chatTitle } from "../../src/chat/model";
+import { AppText, Button, EmptyState, Icon, Loading, Screen, Touch } from "../../src/components/ui";
 import { useApp } from "../../src/data/AppProvider";
-import {
-  memoryFromShare,
-  searchMemories,
-  sharedMemories,
-  type Memory,
-} from "../../src/data/memorySearch";
+import { localNaturalMatches } from "../../src/data/localNaturalSearch";
+import { entryFromMessage, groupMemoryCards, type MemoryCardEntry, type MemoryCardGroup } from "../../src/data/memoryCards";
+import type { SearchSelection } from "../../src/data/naturalSearch";
+import { useNaturalSearch } from "../../src/data/useNaturalSearch";
 import { Avatar } from "../../src/friends/components";
 import { useFriends } from "../../src/friends/FriendProvider";
-import { MemoryPhoto } from "../../src/memory/components";
+import { NaturalSearchResults } from "../../src/memory/NaturalSearchResults";
+import { MemoryCards } from "../../src/memory/MemoryCards";
+import { memoryCardRoute } from "../../src/memory/memoryCardRoute";
+import { useMemoryCardResults } from "../../src/memory/useMemoryCardResults";
 import { useMemoryFlow } from "../../src/memory/MemoryFlowProvider";
 import { colors, fonts } from "../../src/theme";
 
-const columnGap = 12;
 const secondaryText = "#60656E";
-type History = { roomId: string; messages?: Message[]; failed?: true };
 
 export default function SearchScreen() {
   const { session } = useAuth();
@@ -50,252 +30,127 @@ export default function SearchScreen() {
 
 function AccountSearch({ userId }: { userId: string }) {
   const { data, ready, loadError, retry } = useApp();
-  const { select } = useMemoryFlow();
+  const { chats, ready: chatsReady, error: chatsError, refresh: refreshChats } = useChats();
+  const { setOpenedCard } = useMemoryFlow();
   const social = useFriends();
-  const chats = useChats();
+  const insets = useSafeAreaInsets();
   const [query, setQuery] = useState("");
+  const [searchSelection, setSearchSelection] = useState<SearchSelection>({});
   const [friendId, setFriendId] = useState<string>();
   const [showFriends, setShowFriends] = useState(false);
-  const [history, setHistory] = useState<History>();
-  const [received, setReceived] = useState<Memory[]>();
-  const [receivedFailed, setReceivedFailed] = useState(false);
+  const [shared, setShared] = useState<MemoryCardEntry[]>();
+  const [sharedFailed, setSharedFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const friend = social.friends.find((profile) => profile.id === friendId);
-  const chat = directChat(chats.chats, friend?.id);
-  const roomId = chat?.id;
-  const lastMessageAt = chat?.lastMessageAt;
-  const activeHistory = history?.roomId === roomId ? history : undefined;
-  const hasFriendFilter = friend !== undefined;
+  const friend = social.friends.find(profile => profile.id === friendId);
+  const allowedRooms = useMemo(() => new Map(chats.filter(chat => !friendId ||
+    (chat.kind === "group" ? chat.participants.some(person => person.id === friendId) : chat.peer.id === friendId),
+  ).map(chat => [chat.id, chatTitle(chat)])), [chats, friendId]);
+  const natural = useNaturalSearch();
+  const result = natural.state?.kind === "results" ? natural.state : undefined;
+  const localLinks = useMemo(() => friendId ? [] : data.links, [data.links, friendId]);
+  const resolved = useMemoryCardResults(result, localLinks, userId);
+  const recentEntries = useMemo<MemoryCardEntry[]>(() => [
+    ...localLinks.map(link => ({ memory: link, target: { kind: "local" as const, id: link.id } })),
+    ...(shared ?? []).filter(({ memory }) => memory.roomId && allowedRooms.has(memory.roomId)),
+  ].sort((a, b) => Date.parse(b.memory.createdAt) - Date.parse(a.memory.createdAt)), [allowedRooms, localLinks, shared]);
+  const recent = useMemo(() => groupMemoryCards(recentEntries).slice(0, 24), [recentEntries]);
+  const results = useMemo(() => {
+    if (!result || !resolved.entries) return [];
+    const matches: MemoryCardEntry[] = [
+      ...resolved.entries.filter(({ memory }) => !memory.roomId || allowedRooms.has(memory.roomId)),
+      ...localNaturalMatches(localLinks, result.plan, result.range, result.local)
+        .map(link => ({ memory: link, target: { kind: "local" as const, id: link.id } })),
+    ];
+    const matchedKeys = new Set(groupMemoryCards(matches).map(group => group.key));
+    return groupMemoryCards([...matches, ...recentEntries]).filter(group => matchedKeys.has(group.key));
+  }, [allowedRooms, localLinks, recentEntries, resolved.entries, result]);
+  const canSearch = !!userId && !!query.trim() && natural.state?.kind !== "loading";
 
-  useFocusEffect(
-    useCallback(() => {
-      if (!userId || hasFriendFilter) return;
-      const request = new AbortController();
-      void chatService
-        .receivedMemories(request.signal)
-        .then((rows) => {
-          if (request.signal.aborted) return;
-          setReceived(
-            rows.flatMap((row) => memoryFromShare(row, userId) ?? []),
-          );
-          setReceivedFailed(false);
-        })
-        .catch(() => {
-          if (!request.signal.aborted) setReceivedFailed(true);
-        });
-      return () => request.abort();
-    }, [userId, hasFriendFilter, chats.chats, attempt]),
-  );
+  useFocusEffect(useCallback(() => {
+    if (!userId) return;
+    const request = new AbortController();
+    void chatService.recentSearchMemories(request.signal, friendId ? [...allowedRooms.keys()] : undefined).then(rows => {
+      if (request.signal.aborted) return;
+      setShared(rows.flatMap(row => entryFromMessage(row, userId) ?? []));
+      setSharedFailed(false);
+    }).catch(() => { if (!request.signal.aborted) setSharedFailed(true); });
+    return () => request.abort();
+  }, [allowedRooms, attempt, friendId, userId]));
 
-  useFocusEffect(
-    useCallback(() => {
-      if (!roomId) {
-        setHistory(undefined);
-        return;
-      }
-      const request = new AbortController();
-      setHistory(undefined);
-      void readMessageHistory(
-        (cursor, signal) => chatService.messages(roomId, cursor, signal),
-        request.signal,
-      )
-        .then((messages) => {
-          if (!request.signal.aborted) setHistory({ roomId, messages });
-        })
-        .catch(() => {
-          if (!request.signal.aborted) setHistory({ roomId, failed: true });
-        });
-      return () => request.abort();
-    }, [roomId, lastMessageAt, attempt]),
-  );
+  function openCard(group: MemoryCardGroup) {
+    setOpenedCard({ userId, group });
+    router.push(memoryCardRoute(group.primary.target));
+  }
 
-  const messages = activeHistory?.messages;
-  const memories = useMemo(
-    () =>
-      friend
-        ? sharedMemories(messages ?? [], data.links, userId, friend.id)
-        : [...data.links, ...(received ?? [])].sort(
-            (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
-          ),
-    [friend, messages, data.links, received, userId],
-  );
-  const results = useMemo(
-    () => searchMemories(memories, query),
-    [memories, query],
-  );
-  const loading = friend
-    ? !chats.ready || (!!roomId && !activeHistory)
-    : (!ready && !loadError) || (!!userId && !received && !receivedFailed);
-  const failed = friend
-    ? activeHistory?.failed || (!roomId && !!chats.error)
-    : !!loadError || receivedFailed;
-  const insets = useSafeAreaInsets();
+  function updateQuery(value: string) {
+    natural.reset();
+    setSearchSelection({});
+    setQuery(value);
+  }
 
-  function retrySearch() {
-    if (friend && !roomId) {
-      void chats.refresh();
-      return;
-    }
-    if (!friend && loadError) retry();
-    setAttempt((value) => value + 1);
+  function submit(selection: SearchSelection = searchSelection, more = false) {
+    if (!canSearch) return;
+    Keyboard.dismiss();
+    void natural.run(query, friend?.id, selection, undefined, more);
   }
 
   function selectFriend(id?: string) {
+    if (id !== friendId) setShared(undefined);
     setFriendId(id);
     setShowFriends(false);
+    setSearchSelection({});
+    natural.reset(true);
   }
 
   return (
-    <Screen
-      title="기억 검색"
-      scroll={false}
-      action={
-        <Touch
-          accessibilityLabel="친구 선택"
-          accessibilityState={{ expanded: showFriends }}
-          style={s.more}
-          onPress={() => {
-            Keyboard.dismiss();
-            setShowFriends(true);
-          }}
-        >
-          <View style={s.dots} accessible={false}>
-            {[0, 1, 2].map((dot) => (
-              <View key={dot} style={s.dot} />
-            ))}
-          </View>
-        </Touch>
-      }
-    >
-      <FlatList
-        data={results}
-        keyExtractor={(memory) => memory.id}
-        numColumns={2}
-        columnWrapperStyle={s.columns}
-        contentContainerStyle={s.content}
-        keyboardShouldPersistTaps="handled"
-        ListHeaderComponent={
-          <>
-            <View style={s.search}>
-              <Icon name="search" />
-              <TextInput
-                accessibilityLabel="기억 검색어"
-                placeholder="기억을 검색해 보세요"
-                placeholderTextColor={secondaryText}
-                value={query}
-                onChangeText={setQuery}
-                returnKeyType="search"
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={s.input}
-              />
-              {!!query && (
-                <Touch
-                  accessibilityLabel="검색어 지우기"
-                  onPress={() => setQuery("")}
-                >
-                  <AppText style={s.clear}>×</AppText>
-                </Touch>
-              )}
-            </View>
-            {(friend || (!loading && !failed)) && (
-              <View style={s.searchStatus}>
-                {friend && (
-                  <Touch
-                    accessibilityLabel={`${friend.name} 조건 해제`}
-                    hitSlop={{ top: 6, bottom: 6 }}
-                    onPress={() => selectFriend()}
-                    style={s.filter}
-                  >
-                    <AppText
-                      weight="medium"
-                      numberOfLines={1}
-                      style={s.filterLabel}
-                    >
-                      {friend.name}
-                    </AppText>
-                    <AppText weight="medium" style={s.filterClear}>
-                      ×
-                    </AppText>
-                  </Touch>
-                )}
-                {!loading && !failed && (
-                  <AppText
-                    weight="medium"
-                    accessibilityLiveRegion="polite"
-                    style={[s.resultCount, friend && s.filteredCount]}
-                  >
-                    기억 {results.length}개
-                  </AppText>
-                )}
-              </View>
-            )}
-            {failed && results.length > 0 && (
-              <Button
-                title="기억 다시 불러오기"
-                secondary
-                onPress={retrySearch}
-              />
-            )}
-          </>
-        }
-        ListEmptyComponent={
-          loading ? (
-            <Loading />
-          ) : failed ? (
-            <EmptyState title="기억을 불러오지 못했어요.">
-              <Button title="다시 시도" secondary onPress={retrySearch} />
-            </EmptyState>
-          ) : query.trim() || friend ? (
-            <EmptyState
-              title={
-                query.trim()
-                  ? "검색 결과가 없어요."
-                  : "아직 주고받은 링크가 없어요."
-              }
-              description={
-                query.trim()
-                  ? "다른 제목, 메모, 출처나 주소로 검색해 보세요."
-                  : "MIMO 채팅에 링크를 보내면 여기서 찾을 수 있어요."
-              }
-            />
-          ) : (
-            <EmptyState
-              title="아직 저장한 링크가 없어요."
-              description="링크를 저장하면 여기서 검색할 수 있어요."
-            >
-              <Button
-                title="첫 링크 저장하기"
-                secondary
-                onPress={() => router.push("/save")}
-              />
-            </EmptyState>
-          )
-        }
-        renderItem={({ item }) => {
-          const sourceChat = chats.chats.find(
-            (chat) => chat.id === item.roomId,
-          );
-          return (
-            <MemoryCard
-              memory={item}
-              friendName={friend?.name ?? (sourceChat && chatTitle(sourceChat))}
-              onPress={() => {
-                Keyboard.dismiss();
-                if (item.sharedMemoryId) {
-                  router.push({
-                    pathname: "/memory",
-                    params: { sharedMemoryId: item.sharedMemoryId },
-                  });
-                } else {
-                  select({ memory: item, peer: friend, roomId });
-                  router.push("/memory");
-                }
-              }}
-            />
-          );
-        }}
-      />
+    <Screen title="기억 검색" scroll={false} action={
+      <Touch accessibilityLabel="친구 필터" accessibilityState={{ expanded: showFriends }}
+        style={s.more} onPress={() => { Keyboard.dismiss(); setShowFriends(true); }}>
+        <View style={s.dots} accessible={false}>
+          {[0, 1, 2].map(dot => <View key={dot} style={s.dot} />)}
+        </View>
+      </Touch>
+    }>
+      <View style={s.searchHeader}>
+        <View style={s.search}>
+          <TextInput accessibilityLabel="기억 검색어" placeholder="키워드나 질문을 입력하세요" placeholderTextColor={secondaryText}
+            value={query} onChangeText={updateQuery} onSubmitEditing={() => submit()} returnKeyType="search"
+            autoCapitalize="none" autoCorrect={false} maxLength={500} style={s.input} />
+          {!!query && <Touch accessibilityLabel="검색어 지우기" onPress={() => updateQuery("")}>
+            <AppText style={s.clear}>×</AppText>
+          </Touch>}
+          <Touch accessibilityLabel="검색" testID="memory-search-submit" disabled={!canSearch} onPress={() => submit()} style={s.submit}>
+            <Icon name="search" />
+          </Touch>
+        </View>
+        {friend && <View style={s.searchStatus}>
+          {friend && <Touch accessibilityLabel={friend.name + " 필터 해제"} style={s.filter} onPress={() => selectFriend()}>
+            <AppText style={s.filterLabel}>{friend.name} ×</AppText>
+          </Touch>}
+        </View>}
+      </View>
+      <ScrollView style={s.scroll} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
+        {natural.state ? <NaturalSearchResults state={natural.state} groups={results}
+          loading={!!result && (!resolved.entries || (!chatsReady && !chatsError) || (!!result.local && !ready && !loadError))}
+          failed={!!resolved.failed} onOpen={openCard} onRetry={() => submit()} onMore={() => submit(searchSelection, true)}
+          onChoice={(field, id) => {
+            const next = { ...searchSelection, [field]: id };
+            setSearchSelection(next);
+            submit(next);
+          }} /> : <View style={s.recentBody}>
+            <MemoryCards groups={recent} onOpen={openCard} />
+            {(sharedFailed || !!loadError || !!chatsError) ? <View style={s.recentBody}>
+              <AppText accessibilityRole="alert">일부 기억을 불러오지 못했어요.</AppText>
+              <Button title="기억 다시 불러오기" secondary onPress={() => {
+                if (loadError) retry();
+                if (chatsError) void refreshChats();
+                setAttempt(value => value + 1);
+              }} />
+            </View> : !recent.length && (!ready || (!!userId && (!chatsReady || shared === undefined))) ? <Loading /> : !recent.length ?
+              <EmptyState title={friend ? "이 친구와 공유한 최근 기억이 없어요." : "아직 저장하거나 공유한 기억이 없어요."} /> : null}
+          </View>}
+        {!!loadError && result?.local && <AppText accessibilityRole="alert">이 기기에 저장된 기억을 불러오지 못했어요.</AppText>}
+      </ScrollView>
       <Modal
         transparent
         visible={showFriends}
@@ -385,56 +240,10 @@ function AccountSearch({ userId }: { userId: string }) {
   );
 }
 
-function MemoryCard({
-  memory,
-  friendName,
-  onPress,
-}: {
-  memory: Memory;
-  friendName?: string;
-  onPress(): void;
-}) {
-  const { fontScale } = useWindowDimensions();
-  const activity =
-    memory.direction === "sent"
-      ? friendName
-        ? friendName + "에게 보냄"
-        : "공유함"
-      : memory.direction === "received"
-        ? friendName
-          ? friendName + "에게 받음"
-          : "받은 기억"
-        : "저장함";
-  return (
-    <View style={s.column}>
-      <Touch
-        accessibilityLabel={`${memory.title}, ${memory.source}, ${activity}, 기억 상세 열기`}
-        onPress={onPress}
-        style={s.card}
-      >
-        <MemoryPhoto url={memory.thumbnailUrl} style={s.thumbnail} />
-        <View style={s.cardInfo}>
-          <View style={{ minHeight: 45 * Math.max(1, fontScale) }}>
-            <AppText weight="semibold" numberOfLines={2} style={s.cardTitle}>
-              {memory.title}
-            </AppText>
-          </View>
-          <View style={s.cardMetadata}>
-            <AppText weight="medium" numberOfLines={1} style={s.cardCaption}>
-              {memory.source}
-            </AppText>
-            <AppText numberOfLines={1} style={s.cardCaption}>
-              {activity}
-            </AppText>
-          </View>
-        </View>
-      </Touch>
-    </View>
-  );
-}
-
 const s = StyleSheet.create({
+  scroll: { flex: 1 },
   content: { paddingHorizontal: 24, paddingTop: 12, paddingBottom: 28 },
+  recentBody: { gap: 12 },
   more: { marginRight: -10 },
   dots: { flexDirection: "row", gap: 5 },
   dot: { width: 2, height: 2, borderRadius: 1, backgroundColor: colors.text },
@@ -477,35 +286,9 @@ const s = StyleSheet.create({
     backgroundColor: "#E8E9ED",
   },
   filterLabel: { flexShrink: 1, fontSize: 12, lineHeight: 17 },
-  filterClear: { fontSize: 15, lineHeight: 21, color: secondaryText },
-  resultCount: { fontSize: 12, lineHeight: 17, color: secondaryText },
-  filteredCount: { marginLeft: "auto" },
   headingTitle: { fontSize: 18, lineHeight: 25 },
-  columns: { marginHorizontal: -columnGap / 2, marginBottom: columnGap },
-  column: { width: "50%", paddingHorizontal: columnGap / 2 },
-  card: {
-    flex: 1,
-    borderRadius: 20,
-    overflow: "hidden",
-    backgroundColor: colors.surface,
-    alignItems: "stretch",
-    justifyContent: "flex-start",
-  },
-  thumbnail: { aspectRatio: 166.5 / 200 },
-  cardInfo: {
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 12,
-    gap: 6,
-  },
-  cardMetadata: { gap: 2 },
-  cardTitle: { fontSize: 16, lineHeight: 22.4, includeFontPadding: false },
-  cardCaption: {
-    color: secondaryText,
-    fontSize: 11,
-    lineHeight: 15.4,
-    includeFontPadding: false,
-  },
+  searchHeader: { paddingHorizontal: 24, paddingTop: 12 },
+  submit: { paddingHorizontal: 14, minHeight: 48 },
   modal: {
     flex: 1,
     justifyContent: "flex-end",

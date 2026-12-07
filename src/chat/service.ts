@@ -1,6 +1,9 @@
 import { failure, trace } from '../data/mediaDiagnostics.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { Chat, Message, MessageLink, MessagePhoto, RecentSharedMemory, SharedMemoryRow } from './types.ts';
+import type { MemoryMessage } from '../data/memoryCards.ts';
+import type { Chat, Message, MessageLink, MessagePhoto, RecentSharedMemory, SharedMemoryRow, SharedPhotoMessage } from './types.ts';
+
+const memoryColumns = 'seq, room_id, sender_id, created_at, photo_share, link_share, shared_memory_id';
 
 const leaveErrors: Record<string, string> = {
   PGRST202: '서버에서 채팅방 나가기 함수를 찾지 못했어요. 관리자에게 DB 설정 확인을 요청해주세요. (PGRST202)',
@@ -48,6 +51,8 @@ export function createChatService(client: SupabaseClient | null) {
     },
     messages: (roomId: string, cursor: { before?: number; after?: number } = {}, signal?: AbortSignal) =>
       rpc<Message[]>('get_mimo_messages', { chat_id: roomId, before_seq: cursor.before ?? null, after_seq: cursor.after ?? null }, signal),
+    messageContext: (roomId: string, seq: number, signal: AbortSignal) =>
+      rpc<Message[]>('get_mimo_message_context', { chat_id: roomId, around_seq: seq }, signal),
     send: (roomId: string, body: string, clientId: string, signal?: AbortSignal) => {
       if (!body.trim() || body.trim().length > 4000) return Promise.reject(new Error('메시지를 1~4000자로 입력해주세요.'));
       return rpc<Message>('send_mimo_message', { chat_id: roomId, message_body: body.trim(), dedupe_id: clientId }, signal);
@@ -63,6 +68,52 @@ export function createChatService(client: SupabaseClient | null) {
     },
     sendPhoto: (roomId: string, clientId: string, photo: MessagePhoto) =>
       rpc<Message>('send_mimo_photo', { chat_id: roomId, dedupe_id: clientId, photo_data: photo }),
+    async recentSearchMemories(signal: AbortSignal, roomIds?: string[]): Promise<MemoryMessage[]> {
+      if (!client) throw new Error('로그인 후 다시 시도해 주세요.');
+      if (roomIds?.length === 0) return [];
+      const query = client.from('mimo_chat_messages')
+        .select(memoryColumns)
+        .is('schedule_id', null)
+        .or('photo_share.not.is.null,link_share.not.is.null')
+        .order('created_at', { ascending: false }).order('seq', { ascending: false }).limit(48);
+      const { data, error } = await (roomIds ? query.in('room_id', roomIds) : query).abortSignal(signal);
+      if (error) throw new Error('최근 공유한 기억을 불러오지 못했어요.');
+      return data ?? [];
+    },
+    async memoryMessages(seqs: number[], signal: AbortSignal, roomId?: string): Promise<MemoryMessage[]> {
+      if (!client || !seqs.length) return [];
+      const query = client.from('mimo_chat_messages').select(memoryColumns).in('seq', seqs)
+        .is('schedule_id', null).or('photo_share.not.is.null,link_share.not.is.null,shared_memory_id.not.is.null');
+      const { data, error } = await (roomId ? query.eq('room_id', roomId) : query).abortSignal(signal);
+      if (error) throw error;
+      return data ?? [];
+    },
+    async precedingMemoryMessage(roomId: string, seq: number, from: string, until: string, signal: AbortSignal): Promise<MemoryMessage | undefined> {
+      if (!client) return undefined;
+      const { data, error } = await client.from('mimo_chat_messages').select(memoryColumns + ', schedule_id')
+        .eq('room_id', roomId).lt('seq', seq).gte('created_at', from).lte('created_at', until)
+        .order('seq', { ascending: false }).limit(1).abortSignal(signal);
+      if (error) throw error;
+      const previous = data?.[0] as (MemoryMessage & Pick<Message, 'schedule_id'>) | undefined;
+      return previous && !previous.schedule_id && previous.link_share ? previous : undefined;
+    },
+    async sharedPhotos(signal: AbortSignal): Promise<SharedPhotoMessage[]> {
+      if (!client) throw new Error('로그인 후 다시 시도해 주세요.');
+      const photos: SharedPhotoMessage[] = [];
+      let after = 0;
+      for (;;) {
+        // The chat message SELECT policy restricts this query to the viewer's rooms.
+        const { data, error } = await client.from('mimo_chat_messages')
+          .select('seq, room_id, sender_id, created_at, photo_share')
+          .not('photo_share', 'is', null).gt('seq', after).order('seq').limit(200).abortSignal(signal);
+        const rows = data as SharedPhotoMessage[] | null;
+        const last = rows?.at(-1);
+        if (error || (last && last.seq <= after)) throw new Error('공유 사진을 불러오지 못했어요.');
+        if (!rows?.length || !last) return photos;
+        photos.push(...rows);
+        after = last.seq;
+      }
+    },
     async receivedMemories(signal: AbortSignal): Promise<SharedMemoryRow[]> {
       const memories: SharedMemoryRow[] = [];
       let after = 0;

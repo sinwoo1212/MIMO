@@ -8,9 +8,16 @@ import java.net.URI
 
 internal class OverlayShareApi(private val auth: JSONObject) {
   val userId: String = auth.getString("userId")
-  fun rpc(name: String, body: JSONObject = JSONObject(), missingResult: Any? = null): Any {
-    check(auth.getLong("expiresAt") > System.currentTimeMillis() + 5000) { "로그인 갱신이 필요해요. MIMO를 한 번 열어 주세요." }
-    val connection = URI(auth.getString("url").trimEnd('/') + "/rest/v1/rpc/" + name).toURL().openConnection() as HttpURLConnection
+  fun resolveMapPlace(address: String) {
+    if (URI(address).host !in mapHosts) return
+    runCatching {
+      val connection = post("/functions/v1/resolve-map-places", JSONObject().put("url", address).put("userId", userId))
+      try { connection.responseCode } finally { connection.disconnect() }
+    }
+  }
+
+  private fun post(path: String, body: JSONObject): HttpURLConnection {
+    val connection = URI(auth.getString("url").trimEnd('/') + path).toURL().openConnection() as HttpURLConnection
     try {
       connection.requestMethod = "POST"
       connection.instanceFollowRedirects = false
@@ -19,6 +26,18 @@ internal class OverlayShareApi(private val auth: JSONObject) {
       connection.setRequestProperty("apikey", auth.getString("key"))
       connection.setRequestProperty("Authorization", "Bearer " + auth.getString("token"))
       connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+      return connection
+    } catch (error: Exception) {
+      connection.disconnect()
+      throw error
+    }
+  }
+
+  fun rpc(name: String, body: JSONObject = JSONObject(), missingResult: Any? = null): Any {
+    check(auth.getLong("expiresAt") > System.currentTimeMillis() + 5000) { "로그인 갱신이 필요해요. MIMO를 한 번 열어 주세요." }
+    val connection = try { post("/rest/v1/rpc/" + name, body) }
+      catch (error: java.io.IOException) { throw IllegalStateException("네트워크가 연결되지 않았어요. 다시 시도해 주세요.", error) }
+    try {
       val status = connection.responseCode
       val stream = if (status in 200..299) connection.inputStream else connection.errorStream
       val text = stream?.use { String(readLimited(it, 2 * 1024 * 1024), Charsets.UTF_8) } ?: ""
@@ -71,6 +90,8 @@ internal class OverlayShareApi(private val auth: JSONObject) {
   }
 
   companion object {
+    private val mapHosts = setOf("naver.me", "map.naver.com", "m.map.naver.com", "place.map.naver.com", "m.place.naver.com",
+      "pcmap.place.naver.com", "kko.to", "kko.kakao.com", "place.map.kakao.com", "map.kakao.com", "m.map.kakao.com")
     private fun readLimited(input: java.io.InputStream, limit: Int): ByteArray {
       val output = java.io.ByteArrayOutputStream()
       val buffer = ByteArray(8192)

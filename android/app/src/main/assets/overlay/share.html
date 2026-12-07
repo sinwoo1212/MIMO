@@ -40,7 +40,7 @@
 (() => {
   'use strict';
   const byId = id => document.getElementById(id);
-  const state = {friends:[],selected:null,step:'friends',url:'',tag:'',busy:false,loading:true,failed:false,manual:false,avatars:new Map()};
+  const state = {friends:[],selected:null,step:'friends',url:'',tag:'',tagEdited:false,analysisId:0,analyzedUrl:null,busy:false,loading:true,failed:false,manual:false,avatars:new Map()};
   const post = (type, fields={}) => { if(window.MimoOverlay)window.MimoOverlay.postMessage(JSON.stringify({type,...fields})); };
   function avatar(friend) {
     const box=document.createElement('div');box.className='avatar';box.dataset.friend=friend.id;
@@ -87,14 +87,34 @@
   byId('close').onclick=close;byId('backdrop').onclick=close;
   byId('recipient').onclick=()=>step('friends');
   byId('paste').onclick=()=>post('paste');
-  byId('url').oninput=event=>{if(state.url!==event.target.value)byId('linkTitle').value='';state.url=event.target.value;const friend=selected();byId('send').disabled=state.busy||!friend||!state.url.trim()||(state.step==='compose'&&!state.tag);byId('kakao').disabled=!state.url.trim();};
+  function setUrl(value) {
+    if (state.url===value) return;
+    state.url=value;state.tag='';state.tagEdited=false;state.analyzedUrl=null;state.analysisId++;
+  }
+  function validAddress(value) {
+    const address=new URL(value.trim());
+    if(!['https:','http:'].includes(address.protocol)||!address.hostname.includes('.')||address.username||address.password||value.length>8192)throw Error();
+    return address.href;
+  }
+  function analyze() {
+    let url;
+    try {url=validAddress(state.url);} catch {return;}
+    if(state.analyzedUrl===url)return;
+    state.analyzedUrl=url;
+    post('analyze',{url,requestId:++state.analysisId});
+  }
+  byId('url').oninput=event=>{
+    if(state.url!==event.target.value)byId('linkTitle').value='';
+    setUrl(event.target.value);update();
+  };
+  byId('url').onchange=analyze;
   byId('memo').oninput=event=>{byId('counter').textContent=event.target.value.length+' / 100';};
-  for(const button of document.querySelectorAll('.tag'))button.onclick=()=>{state.tag=button.textContent;update();};
+  for(const button of document.querySelectorAll('.tag'))button.onclick=()=>{state.tagEdited=true;state.tag=state.tag===button.textContent?'':button.textContent;update();};
   byId('send').onclick=()=>{
     if(byId('send').disabled)return;
-    try {const address=new URL(state.url.trim());if(!['https:','http:'].includes(address.protocol)||!address.hostname.includes('.')||address.username||address.password||state.url.length>8192)throw Error();state.url=address.href;byId('url').value=state.url;}
+    try {state.url=validAddress(state.url);byId('url').value=state.url;}
     catch {state.manual=true;byId('error').textContent='올바른 http 또는 https 링크를 입력해 주세요.';byId('error').hidden=false;update();return;}
-    if(state.step==='friends'){step('compose');return;}
+    if(state.step==='friends'){analyze();step('compose');return;}
     state.busy=true;update();renderFriends();
     const friend=selected();
     const target=friend.roomId?{roomId:friend.roomId}:{friendId:friend.id};
@@ -104,7 +124,11 @@
   byId('openApp').onclick=()=>post('openApp');byId('openFriends').onclick=()=>post('openApp');
   byId('kakao').onclick=()=>post('kakao',{url:state.url,note:byId('memo').value});
   window.mimo={back:close,receive(type,data){
-    if(type==='init'||type==='link'){state.url=data.url||'';state.manual=!state.url;byId('url').value=state.url;byId('linkTitle').value=data.title||'';if(data.missing){byId('error').textContent='복사한 웹 링크를 읽지 못했어요. 링크를 입력하거나 붙여넣어 주세요.';byId('error').hidden=false;}}
+    if(type==='init'||type==='link'){setUrl(data.url||'');state.manual=!state.url;analyze();byId('url').value=state.url;byId('linkTitle').value=data.title||'';if(data.missing){byId('error').textContent='복사한 웹 링크를 읽지 못했어요. 링크를 입력하거나 붙여넣어 주세요.';byId('error').hidden=false;}}
+    if(type==='suggestion'&&data.requestId===state.analysisId&&!state.tagEdited&&!state.busy){
+      const match=Array.from(document.querySelectorAll('.tag')).find(button=>button.textContent===data.tag);
+      state.tag=match?.textContent||'';
+    }
     if(type==='loading'){state.loading=true;state.failed=false;byId('retry').hidden=true;byId('openApp').hidden=true;byId('error').hidden=true;}
     if(type==='friends'){state.friends=data.friends;state.loading=false;state.failed=false;renderFriends();}
     if(type==='avatar'&&typeof data.data==='string'&&/^data:image\/(png|jpeg|webp|gif);base64,/.test(data.data)){state.avatars.set(data.id,data.data);renderFriends();}

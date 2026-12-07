@@ -26,9 +26,12 @@ internal class OverlayShareModule(private val context: ReactApplicationContext) 
       fun resolve(browser: OverlayNaverPreview?) {
         val title = browser?.title ?: preview?.title
         val image = browser?.thumbnailUrl ?: preview?.thumbnailUrl
-        promise.resolve(if (title == null && image == null) null else Arguments.createMap().apply {
+        promise.resolve(if (title == null && image == null && preview == null) null else Arguments.createMap().apply {
           if (title != null) putString("title", title)
           if (image != null) putString("thumbnailUrl", image)
+          preview?.resolvedUrl?.let { putString("resolvedUrl", it) }
+          preview?.description?.let { putString("description", it) }
+          preview?.pageType?.let { putString("pageType", it) }
         })
       }
       if ((preview?.title == null || preview.thumbnailUrl == null) && NaverStoreBrowserPreview.supports(url)) {

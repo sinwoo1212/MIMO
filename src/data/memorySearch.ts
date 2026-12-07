@@ -5,6 +5,18 @@ import { normalizeUrl, type SavedLink } from './model.ts';
 import { webLinks } from './sharedLink.ts';
 
 export type Memory = SavedLink & { direction?: 'sent' | 'received'; sharedMemoryId?: string; roomId?: string };
+export type PhotoMemory = Pick<Memory, 'id' | 'title' | 'source' | 'note' | 'tags' | 'createdAt' | 'direction' | 'roomId'> & { photoPath: string };
+export type SearchMemory = Memory | PhotoMemory;
+
+export function memoryFromPhoto(message: Pick<Message, 'seq' | 'room_id' | 'sender_id' | 'created_at' | 'photo_share'>, userId: string): PhotoMemory | undefined {
+  const photo = message.photo_share;
+  if (!photo?.path) return undefined;
+  return {
+    id: `photo:${message.seq}`, roomId: message.room_id, photoPath: photo.path,
+    title: photo.title || '사진', source: '사진', note: photo.note, tags: photo.tags,
+    createdAt: message.created_at, direction: message.sender_id === userId ? 'sent' : 'received',
+  };
+}
 
 export function sharedLinkPreview(link: MessageLink) {
   try {
@@ -41,7 +53,7 @@ export function sharedMemories(
     if (!previous || message.seq < previous.seq) firstShares.set(id, message);
   }
   return messages.flatMap(message => {
-    if (message.schedule_id) return [];
+    if (message.schedule_id || message.photo_share) return [];
     if (message.sender_id !== userId && message.sender_id !== friendId) return [];
     if (message.shared_memory_id && message.link_share) {
       const id = message.shared_memory_id;
@@ -85,11 +97,13 @@ export function sharedMemories(
   });
 }
 
-export function searchMemories(memories: readonly Memory[], query: string): Memory[] {
+export function searchMemories<T extends SearchMemory>(memories: readonly T[], query: string): T[] {
   const keywords = query.toLocaleLowerCase().trim().split(/\s+/u).filter(Boolean);
-  return memories.filter(({ title, source, url, note, tags, screenshot }) => {
-    if (screenshot) return screenshotMatches(screenshot, query, [title, source, note, ...(tags ?? [])].join(' '));
-    const searchable = [title, source, url, note, ...(tags ?? [])].join(' ').toLocaleLowerCase();
+  return memories.filter(memory => {
+    const { title, source, note, tags } = memory;
+    const text = [title, source, note, ...(tags ?? [])].join(' ');
+    if ('screenshot' in memory && memory.screenshot) return screenshotMatches(memory.screenshot, query, text);
+    const searchable = ('url' in memory ? `${text} ${memory.url}` : text).toLocaleLowerCase();
     return keywords.every(keyword => searchable.includes(keyword));
   });
 }

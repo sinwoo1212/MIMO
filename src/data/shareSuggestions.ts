@@ -19,10 +19,13 @@ function subjectFromText(title = '', description = ''): ShareSubject | undefined
   return best && best.score > (ranked[1]?.score ?? 0) ? best.subject : undefined;
 }
 
-export function suggestLinkTag(address: string, metadata?: {
+export type LinkSuggestionMetadata = {
   title?: string; thumbnailUrl?: string; resolvedUrl?: string; description?: string; pageType?: string;
-}): ShareTag | undefined {
-  const page = new URL(metadata?.resolvedUrl || address);
+};
+
+export function suggestLinkTag(address: string, metadata?: LinkSuggestionMetadata): ShareTag | undefined {
+  let page = new URL(address);
+  try { if (metadata?.resolvedUrl) page = new URL(metadata.resolvedUrl); } catch { /* Use the original link. */ }
   const host = page.hostname.toLowerCase();
   if (productSource(page)) return tags.product;
   if (['map.naver.com', 'm.map.naver.com', 'place.map.naver.com', 'm.place.naver.com', 'pcmap.place.naver.com',

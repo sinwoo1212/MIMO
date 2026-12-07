@@ -1,6 +1,7 @@
 -- Test fixture for an EMPTY disposable PostgreSQL database, never Supabase/live.
 create role anon nologin;
 create role authenticated nologin;
+create role service_role nologin;
 create schema auth;
 create table auth.users (id uuid primary key, email text unique, raw_user_meta_data jsonb not null default '{}');
 create function auth.uid() returns uuid language sql stable as $$

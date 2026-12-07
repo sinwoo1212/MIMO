@@ -68,6 +68,25 @@ test('shared memories use the authenticated inbox cursor and fetch details by th
   assert.deepEqual(calls.slice(0, 3), [0, 3, 7].map(after_seq => ['get_mimo_received_memories', { after_seq }]));
   assert.deepEqual(calls[3], ['get_mimo_shared_memory', { memory_id: inbox[0].id }]);
 });
+test('the search card feed reads only recent shared attachments and keeps friend room scope', async () => {
+  const signal = new AbortController().signal;
+  const calls = [];
+  const rows = [{ seq: 8, photo_share: { path: 'owner/photo' } }, { seq: 7, link_share: { url: 'https://example.com' } }];
+  const query = { abortSignal(received) { assert.equal(received, signal); return Promise.resolve({ data: rows, error: null }); } };
+  for (const name of ['select', 'is', 'or', 'order', 'limit', 'in']) {
+    query[name] = (...args) => { calls.push([name, ...args]); return query; };
+  }
+  const service = createChatService({ from(table) { calls.push(['from', table]); return query; } });
+  assert.deepEqual(await service.recentSearchMemories(signal, []), []);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await service.recentSearchMemories(signal, ['direct-room', 'group-room']), rows);
+  assert.deepEqual(calls, [
+    ['from', 'mimo_chat_messages'], ['select', 'seq, room_id, sender_id, created_at, photo_share, link_share, shared_memory_id'],
+    ['is', 'schedule_id', null], ['or', 'photo_share.not.is.null,link_share.not.is.null'],
+    ['order', 'created_at', { ascending: false }], ['order', 'seq', { ascending: false }], ['limit', 48],
+    ['in', 'room_id', ['direct-room', 'group-room']],
+  ]);
+});
 test('Realtime subscription reconnect refreshes and cleanup removes the channel', () => {
   let callback, removed, refreshes=0; const filters=[];
   const channel={on(event,filter,changed){filters.push(filter);return this;},subscribe(fn){callback=fn;return this;}};

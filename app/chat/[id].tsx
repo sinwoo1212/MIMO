@@ -11,6 +11,7 @@ import { useRoom } from '../../src/chat/useRoom';
 import { chatParticipant, chatTitle, messageDay, messageTime } from '../../src/chat/model';
 import type { Message } from '../../src/chat/types';
 import { ChatScheduleCard } from '../../src/chat/ChatScheduleCard';
+import { ChatMessageContext } from '../../src/chat/ChatMessageContext';
 import { ChatPhotoCard } from '../../src/chat/ChatPhotoCard';
 import { PhotoViewer } from '../../src/components/PhotoViewer';
 import { RoomMenu } from '../../src/chat/RoomMenu';
@@ -112,9 +113,11 @@ function Room({ id, userId }: { id: string; userId: string }) {
   </SafeAreaView>;
 }
 export default function ChatRoomScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, messageSeq } = useLocalSearchParams<{ id: string; messageSeq?: string }>();
   const { session } = useAuth();
   if (!session || typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) return <SafeAreaView style={s.screen}><EmptyState title="채팅방을 찾을 수 없어요." /></SafeAreaView>;
+  const seq = typeof messageSeq === 'string' && /^\d+$/.test(messageSeq) ? Number(messageSeq) : NaN;
+  if (Number.isSafeInteger(seq) && seq > 0) return <ChatMessageContext key={`${session.userId}:${id}:${seq}`} id={id} seq={seq} userId={session.userId} />;
   return <Room key={`${session.userId}:${id}`} id={id} userId={session.userId} />;
 }
 const s = StyleSheet.create({

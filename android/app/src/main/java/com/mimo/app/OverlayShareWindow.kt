@@ -28,6 +28,7 @@ import android.webkit.WebViewClient
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 /** Lives only while the visible, focusable user sheet exists; no background daemon. */
 internal object OverlayShareWindow {
@@ -85,6 +86,8 @@ internal object OverlayShareWindow {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val images = Executors.newFixedThreadPool(2)
+    private val linkPreviews = Executors.newSingleThreadExecutor()
+    private var previewTask: Pair<String, Future<OverlayNaverPreview?>>? = null
     private data class SendAttempt(val id: String, val title: String, val thumbnailUrl: String?)
     private val sendAttempts = mutableMapOf<List<String>, SendAttempt>()
     private var destroyed = false
@@ -160,6 +163,7 @@ internal object OverlayShareWindow {
           loadFriends()
         }
         "load" -> loadFriends()
+        "analyze" -> analyze(data)
         "paste" -> paste()
         "close" -> destroy()
         "hideKeyboard" -> context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0)
@@ -180,6 +184,7 @@ internal object OverlayShareWindow {
             data.optString("note"), data.optString("title"), if (data.has("roomId")) data.getString("roomId") else null)
           check(draft.recipientKey in recipientIds) { "받는 사람 목록을 다시 불러와 주세요." }
           val sharedTitle = sharedLink?.takeIf { it.url == draft.address }?.title
+          val pendingPreview = previewTask?.takeIf { it.first == draft.address }?.second
           busy = true
           worker.execute {
             try {
@@ -187,7 +192,8 @@ internal object OverlayShareWindow {
               val room = draft.roomId ?: api.room(draft.friendId)
               // An uncertain send must retry with the same title and message ID.
               val attempt = sendAttempts.getOrPut(listOf(api.userId) + draft.identityKey()) {
-                val preview = OverlayLinkPreview.load(draft.address)
+                val preview = if (pendingPreview == null) OverlayLinkPreview.load(draft.address)
+                  else runCatching { pendingPreview.get() }.getOrNull()
                 val page = java.net.URI(draft.address)
                 val title = if (OverlayProductPreview.shop(page) != null || page.host == "naver.me") {
                   val received = OverlayProductPreview.sharedTitle(sharedTitle, page)
@@ -199,9 +205,24 @@ internal object OverlayShareWindow {
               OverlaySessionStore.record(context, api.userId, receipt)
               emit("sent")
               main.postDelayed({ busy = false; destroy() }, 1000)
+              api.resolveMapPlace(draft.address)
             } catch (error: Exception) { main.post { failure(error) } }
           }
         }
+      }
+    }
+    private fun analyze(data: JSONObject) {
+      val url = runCatching { OverlayLinks.normalize(data.getString("url")) }.getOrNull() ?: return
+      val requestId = data.getInt("requestId")
+      val title = sharedLink?.takeIf { it.url == url }?.title
+      fun recommend(preview: OverlayNaverPreview? = null) {
+        val tag = OverlayLinkSuggestion.tag(url, title, preview)
+        emit("suggestion", JSONObject().put("requestId", requestId).put("tag", tag.orEmpty()))
+      }
+      recommend()
+      previewTask?.second?.cancel(true)
+      previewTask = url to linkPreviews.submit<OverlayNaverPreview?> {
+        OverlayLinkPreview.load(url)?.also(::recommend)
       }
     }
     private fun loadFriends() {
@@ -240,7 +261,7 @@ internal object OverlayShareWindow {
       remove?.invoke()
       view.removeJavascriptInterface("MimoOverlay")
       view.stopLoading(); view.destroy()
-      worker.shutdownNow(); images.shutdownNow()
+      worker.shutdownNow(); images.shutdownNow(); linkPreviews.shutdownNow()
       closed()
     }
   }

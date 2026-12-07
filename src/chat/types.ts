@@ -1,10 +1,11 @@
-import type { FriendProfile } from '../friends/types';
-import type { Screenshot } from '../data/screenshot';
-import type { ShareTag } from '../data/linkTags';
+import type { FriendProfile } from '../friends/types.ts';
+import type { Screenshot } from '../data/screenshot.ts';
+import type { ShareTag } from '../data/linkTags.ts';
 
 export type MessageLink = { url: string; title: string; note: string; tags: ShareTag[]; thumbnailUrl?: string; screenshot?: Screenshot };
 
 export type MessagePhoto = { path: string; title: string; note: string; tags: ShareTag[] };
+export type SharedPhotoMessage = Pick<Message, 'seq' | 'room_id' | 'sender_id' | 'created_at'> & { photo_share: MessagePhoto };
 
 export type Chat = {
   id: string; createdAt: string; lastMessage: string | null;

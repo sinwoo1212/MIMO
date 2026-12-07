@@ -8,7 +8,10 @@ import java.net.URI
 import java.net.URLDecoder
 import java.util.concurrent.TimeUnit
 
-internal data class OverlayNaverPreview(val title: String?, val thumbnailUrl: String?)
+internal data class OverlayNaverPreview(
+  val title: String?, val thumbnailUrl: String?, val resolvedUrl: String? = null,
+  val description: String? = null, val pageType: String? = null,
+)
 
 internal object OverlayLinkPreview {
   private const val maxHeadChars = 256 * 1024
@@ -131,6 +134,11 @@ internal object OverlayLinkPreview {
     return Html.fromHtml(escaped, Html.FROM_HTML_MODE_LEGACY).toString()
   }
 
+  private fun analyzedPreview(page: URI, preview: OverlayNaverPreview?, metadata: Map<String, String>) =
+    OverlayNaverPreview(preview?.title, preview?.thumbnailUrl, page.toString(),
+      (metadata["og:description"] ?: metadata["description"])?.take(1024)?.let(::decode),
+      metadata["og:type"]?.take(120)?.let(::decode))
+
   private fun fetchPreview(url: String): OverlayNaverPreview? {
     var uri = URI(url).takeIf(::allowedPage) ?: return null
     val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(4000)
@@ -164,6 +172,7 @@ internal object OverlayLinkPreview {
                 if (product != null && earlyTarget == null && !metadata.containsKey("refresh")) {
                   val preview = parsePreview(candidate, uri, product, metadata, ::decode)
                   earlyPreview = preview?.takeIf { it.title != null && it.thumbnailUrl != null }
+                    ?.let { analyzedPreview(uri, it, metadata) }
                 }
                 earlyTarget != null || earlyPreview != null
               }
@@ -177,7 +186,7 @@ internal object OverlayLinkPreview {
               if (OverlayProductPreview.redirect(uri) != null || metadata.containsKey("refresh") ||
                 uri.host == "naver.me" && metadata.containsKey("og:url") &&
                 absoluteUrl(uri, decode(metadata.getValue("og:url"))) != uri) return null
-              return parsePreview(head, uri, product, metadata, ::decode)
+              return analyzedPreview(uri, parsePreview(head, uri, product, metadata, ::decode), metadata)
             }
           }
           else -> return null

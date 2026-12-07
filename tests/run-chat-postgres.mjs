@@ -68,7 +68,10 @@ try {
   assert.deepEqual([...new Set(createdGroups.map(result => result.stdout.trim()))], [group]);
   assert.equal(run(`select count(*) from public.mimo_chat_members where room_id='${group}'`), '3');
   for (const file of ['supabase/migrations/202612010002_group_schedule.sql', 'supabase/tests/schedule_confirmation.sql',
-    'supabase/tests/schedule_memory_messages.sql', 'supabase/tests/group_schedule.sql']) {
+    'supabase/tests/schedule_memory_messages.sql', 'supabase/tests/group_schedule.sql',
+    'supabase/migrations/202612070001_map_places.sql', 'supabase/tests/map_places.sql',
+    'supabase/migrations/202612070002_natural_memory_search.sql', 'supabase/tests/natural_search.sql',
+    'supabase/migrations/202612070003_natural_memory_events.sql', 'supabase/tests/natural_memory_events.sql']) {
     execFileSync(executable('psql'), [...args, '-q', '-f', join(root, file)], options);
   }
   const asUser = number =>

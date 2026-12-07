@@ -1,2 +1,9 @@
 [functions.analyze-screenshot]
 verify_jwt = true
+
+[functions.resolve-map-places]
+verify_jwt = true
+import_map = "./functions/resolve-map-places/deno.json"
+
+[functions.search-memories]
+verify_jwt = true

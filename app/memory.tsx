@@ -1,5 +1,5 @@
-import { router, useLocalSearchParams } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
@@ -16,12 +16,18 @@ import { chatService, useChats } from "../src/chat/ChatProvider";
 import { chatParticipant, chatTitle } from "../src/chat/model";
 import type { SharedMemoryRow } from "../src/chat/types";
 import { openExternalLink } from "../src/components/openExternalLink";
+import { PhotoViewer } from "../src/components/PhotoViewer";
 import { AppText, EmptyState, Loading, Touch } from "../src/components/ui";
 import { useApp } from "../src/data/AppProvider";
-import { memoryFromShare } from "../src/data/memorySearch";
+import { savedMapMemories } from "../src/data/mapPlaceService";
+import { entryFromMessage, memorySequence, memoryTargetKey, memoryUuid, type MemoryMessage, type MemoryTarget } from "../src/data/memoryCards";
+import { memoryFromShare, type PhotoMemory } from "../src/data/memorySearch";
+import { chatPhotoUrl } from "../src/data/photoShare";
 import { storageForKey } from "../src/data/storage";
 import { copyText } from "../src/friends/clipboard";
 import { Avatar } from "../src/friends/components";
+import { MapMemoryPlace } from "../src/memory/MapMemoryPlace";
+import { memoryCardRoute } from "../src/memory/memoryCardRoute";
 import {
   useMemoryFlow,
   type MemorySelection,
@@ -52,15 +58,37 @@ const savedDate = new Intl.DateTimeFormat("ko-KR", {
 });
 
 export default function MemoryScreenRoute() {
-  const { sharedMemoryId } = useLocalSearchParams<{
+  const { sharedMemoryId, localMemoryId, savedMemoryId, chatRoomId, messageSeq } = useLocalSearchParams<{
     sharedMemoryId?: string;
+    localMemoryId?: string;
+    savedMemoryId?: string;
+    chatRoomId?: string;
+    messageSeq?: string;
   }>();
   const { selection } = useMemoryFlow();
   const { session } = useAuth();
+  const { data, ready, loadError, retry } = useApp();
+  if (chatRoomId !== undefined || messageSeq !== undefined) {
+    const seq = typeof messageSeq === "string" ? memorySequence(messageSeq) : undefined;
+    if (!session || typeof chatRoomId !== "string" || !memoryUuid.test(chatRoomId) || seq === undefined) return <MemoryUnavailable />;
+    return <AttachmentDetail key={`${session.userId}:${chatRoomId}:${seq}`} userId={session.userId} roomId={chatRoomId} seq={seq} />;
+  }
+  if (savedMemoryId !== undefined) {
+    if (!session || typeof savedMemoryId !== "string" || !savedMemoryId || savedMemoryId.length > 180) return <MemoryUnavailable />;
+    return <SavedMapDetail key={`${session.userId}:${savedMemoryId}`} id={savedMemoryId} userId={session.userId} />;
+  }
+  if (localMemoryId !== undefined) {
+    if (!session || typeof localMemoryId !== "string") return <MemoryUnavailable />;
+    if (loadError) return <MemoryUnavailable retry={retry} />;
+    if (!ready) return <MemoryScreen title="기억 상세"><Loading /></MemoryScreen>;
+    const memory = data.links.find(link => link.id === localMemoryId);
+    return memory ? <PersistedMemoryDetail userId={session.userId} selection={{ memory }}
+      target={{ kind: "local", id: localMemoryId }} /> : <MemoryUnavailable />;
+  }
   if (session && sharedMemoryId !== undefined) {
     if (
       typeof sharedMemoryId !== "string" ||
-      !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(sharedMemoryId)
+      !memoryUuid.test(sharedMemoryId)
     ) {
       return (
         <MemoryScreen title="기억 상세">
@@ -90,6 +118,138 @@ export default function MemoryScreenRoute() {
       selection.memory.id,
     ]);
   return <MemoryDetail key={key} storageKey={key} selection={selection} />;
+}
+
+function MemoryUnavailable({ retry }: { retry?: () => void }) {
+  return <MemoryScreen title="기억 상세"><EmptyState title={retry ? "기억을 불러오지 못했어요." : "기억을 볼 수 없어요."}>
+    {retry && <ActionButton title="다시 시도" secondary onPress={retry} />}
+  </EmptyState></MemoryScreen>;
+}
+
+function PersistedMemoryDetail({ userId, selection, target, entryId }: {
+  userId: string; selection: MemorySelection; target: MemoryTarget; entryId?: string;
+}) {
+  const key = "mimo-memory-" + JSON.stringify([userId, selection.roomId ?? "saved", entryId ?? selection.memory.id]);
+  return <MemoryDetail key={key} storageKey={key} selection={selection} related={<RelatedMemories userId={userId} target={target} />} />;
+}
+
+function SavedMapDetail({ id, userId }: { id: string; userId: string }) {
+  const [attempt, setAttempt] = useState(0);
+  const [record, setRecord] = useState<Awaited<ReturnType<typeof savedMapMemories>>[number] | null>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const request = new AbortController();
+    void savedMapMemories(userId, [id], request.signal).then(([memory]) => {
+      if (!request.signal.aborted) setRecord(memory ?? null);
+    }).catch(() => { if (!request.signal.aborted) setFailed(true); });
+    return () => request.abort();
+  }, [id, userId, attempt]);
+  if (failed) return <MemoryUnavailable retry={() => { setFailed(false); setAttempt(value => value + 1); }} />;
+  if (record === undefined) return <MemoryScreen title="기억 상세"><Loading /></MemoryScreen>;
+  return record ? <PersistedMemoryDetail userId={userId} selection={{ memory: record }}
+    target={{ kind: "saved", id }} /> : <MemoryUnavailable />;
+}
+
+function AttachmentDetail({ seq, roomId, userId }: { seq: number; roomId: string; userId: string }) {
+  const { chats } = useChats();
+  const [row, setRow] = useState<MemoryMessage | null>();
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  useFocusEffect(useCallback(() => {
+    const request = new AbortController();
+    setRow(undefined);
+    setFailed(false);
+    void chatService.memoryMessages([seq], request.signal, roomId).then(([message]) => {
+      if (!request.signal.aborted) setRow(message?.room_id === roomId ? message : null);
+    }).catch(() => { if (!request.signal.aborted) setFailed(true); });
+    return () => request.abort();
+  }, [seq, roomId, attempt]));
+
+  if (failed) return <MemoryUnavailable retry={() => setAttempt(value => value + 1)} />;
+  if (row === undefined) return <MemoryScreen title="기억 상세"><Loading /></MemoryScreen>;
+  const entry = row && entryFromMessage(row, userId);
+  if (!row || !entry) return <MemoryUnavailable />;
+  const { memory, target } = entry;
+  const chat = chats.find(item => item.id === roomId);
+  if ("photoPath" in memory) return <PhotoMemoryDetail memory={memory}
+    related={<RelatedMemories userId={userId} target={target} />} />;
+  const peer = chatParticipant(chat, row.sender_id);
+  return <PersistedMemoryDetail userId={userId} selection={{ memory, peer, roomId }}
+    target={target} entryId={`${seq}:0`} />;
+}
+
+function MemoryDetailHeading({ hero, source, title, badge }: { hero: ReactNode; source: string; title: string; badge?: ReactNode }) {
+  return <>
+    {hero}
+    <View style={s.titleGroup}>
+      <View style={s.sourceRow}>
+        <AppText style={[s.small, { flex: 1 }]} numberOfLines={1}>{source}</AppText>
+        {badge}
+      </View>
+      <AppText accessibilityRole="header" weight="bold" style={s.title}>{title}</AppText>
+    </View>
+  </>;
+}
+
+function PhotoMemoryDetail({ memory, related }: { memory: PhotoMemory; related: ReactNode }) {
+  const [uri, setUri] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    setUri(undefined);
+    setFailed(false);
+    const refresh = () => {
+      void chatPhotoUrl(memory.photoPath).then(url => {
+        if (active) { setUri(url); setFailed(false); }
+      }).catch(() => {
+        if (active) { setUri(undefined); setExpanded(false); setFailed(true); }
+      });
+    };
+    refresh();
+    const timer = setInterval(refresh, 240000);
+    return () => { active = false; clearInterval(timer); setExpanded(false); };
+  }, [memory.photoPath, attempt]));
+  return <MemoryScreen title="기억 상세">
+    <ScrollView contentContainerStyle={s.content}>
+      <MemoryDetailHeading title={memory.title} source={memory.source} hero={uri
+        ? <Touch accessibilityLabel="사진 크게 보기" onPress={() => setExpanded(true)}>
+          <MemoryPhoto url={uri} style={[s.hero, { width: "100%" }]} />
+        </Touch>
+        : <MemoryPhoto style={s.hero} />} />
+      {failed && <EmptyState title="사진을 불러오지 못했어요.">
+        <ActionButton title="다시 시도" secondary onPress={() => setAttempt(value => value + 1)} />
+      </EmptyState>}
+      <View style={s.panel}>
+        <AppText style={s.small}>{savedDate.format(new Date(memory.createdAt))}</AppText>
+        {!!memory.note && <AppText>{memory.note}</AppText>}
+        {!!memory.tags?.length && <AppText style={s.small}>{memory.tags.map(tag => `#${tag}`).join("  ")}</AppText>}
+      </View>
+      {related}
+    </ScrollView>
+    {!!uri && expanded && <PhotoViewer uri={uri} title={memory.title} onClose={() => setExpanded(false)} />}
+  </MemoryScreen>;
+}
+
+const relatedDate = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" });
+
+function RelatedMemories({ userId, target }: { userId: string; target: MemoryTarget }) {
+  const { openedCard } = useMemoryFlow();
+  const { chats } = useChats();
+  const targetKey = memoryTargetKey(target);
+  if (openedCard?.userId !== userId || !openedCard.group.entries.some(entry => memoryTargetKey(entry.target) === targetKey)) return null;
+  const rooms = new Map(chats.map(chat => [chat.id, chatTitle(chat)]));
+  const others = openedCard.group.entries.filter(entry => memoryTargetKey(entry.target) !== targetKey
+    && (!entry.memory.roomId || rooms.has(entry.memory.roomId)));
+  if (!others.length) return null;
+  return <View style={s.panel}>
+    <AppText weight="bold" style={s.panelTitle}>연결된 기록</AppText>
+    {others.map(({ memory, target: next }) => <Touch key={memoryTargetKey(next)} style={s.relatedRow}
+      onPress={() => router.replace(memoryCardRoute(next))}>
+      <AppText>{[relatedDate.format(new Date(memory.createdAt)), memory.roomId && rooms.get(memory.roomId)].filter(Boolean).join(" · ")}</AppText>
+    </Touch>)}
+  </View>;
 }
 
 function SharedMemoryDetail({ id, userId }: { id: string; userId: string }) {
@@ -141,12 +301,11 @@ function SharedMemoryDetail({ id, userId }: { id: string; userId: string }) {
   const chat = chats.find((chat) => chat.id === row.room_id);
   const peer = chatParticipant(chat, row.sender_id);
   // Preserve local comments and visit notes for details opened before the backfill.
-  const storageKey =
-    "mimo-memory-" +
-    JSON.stringify([userId, row.room_id, `${row.first_message_seq}:0`]);
   return (
-    <MemoryDetail
-      storageKey={storageKey}
+    <PersistedMemoryDetail
+      userId={userId}
+      entryId={`${row.first_message_seq}:0`}
+      target={{ kind: "shared", id }}
       selection={{ memory, peer, roomId: row.room_id }}
     />
   );
@@ -155,9 +314,11 @@ function SharedMemoryDetail({ id, userId }: { id: string; userId: string }) {
 function MemoryDetail({
   selection,
   storageKey,
+  related,
 }: {
   selection: MemorySelection;
   storageKey: string;
+  related?: ReactNode;
 }) {
   const { memory, peer } = selection;
   const { session } = useAuth();
@@ -302,20 +463,11 @@ function MemoryDetail({
         contentContainerStyle={s.content}
         showsVerticalScrollIndicator={false}
       >
-        <MemoryPhoto url={memory.thumbnailUrl} style={s.hero} />
-        <View style={s.titleGroup}>
-          <View style={s.sourceRow}>
-            <AppText style={[s.small, { flex: 1 }]} numberOfLines={1}>
-              {memory.source}
-            </AppText>
-            <AppText style={[s.badge, confirmed && s.confirmedBadge]}>
+        <MemoryDetailHeading title={memory.title} source={memory.source}
+          hero={<MemoryPhoto url={memory.thumbnailUrl} style={s.hero} />}
+          badge={<AppText style={[s.badge, confirmed && s.confirmedBadge]}>
               {confirmed ? "가기로 함" : memory.direction ? "공유함" : "저장함"}
-            </AppText>
-          </View>
-          <AppText accessibilityRole="header" weight="bold" style={s.title}>
-            {memory.title}
-          </AppText>
-        </View>
+            </AppText>} />
         <View style={s.profileRow}>
           <View style={s.profile}>
             {memory.direction === "received" && peer ? (
@@ -338,6 +490,9 @@ function MemoryDetail({
             </AppText>
           </View>
         </View>
+        {!!memory.tags?.length && <AppText style={s.small}>{memory.tags.map(tag => `#${tag}`).join("  ")}</AppText>}
+        {related}
+        <MapMemoryPlace memory={memory} />
         {memory.screenshot?.place && (
           <View style={s.panel}>
             <AppText weight="bold" style={s.panelTitle}>
@@ -741,6 +896,7 @@ const s = StyleSheet.create({
     gap: 20,
   },
   hero: { aspectRatio: 345 / 195, borderRadius: 24 },
+  relatedRow: { alignSelf: "stretch", minHeight: 44 },
   more: { fontSize: 24, letterSpacing: 1, color: scheduleColors.caption },
   titleGroup: { gap: 8 },
   sourceRow: {

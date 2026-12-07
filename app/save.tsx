@@ -28,7 +28,6 @@ import { shareToKakao } from "../src/data/kakaoShare";
 import {
   isNaverPreviewPage,
   linkSource,
-  type LinkMetadata,
 } from "../src/data/linkMetadata";
 import { loadLinkPreview } from "../src/data/linkPreview";
 import {
@@ -44,7 +43,7 @@ import { overlayShare } from "../src/data/overlayShare";
 import { createPhotoSender } from "../src/data/photoShare";
 import { analyzePhotoShare, uploadScreenshot } from "../src/data/screenshotService";
 import { discardPhoto, forgetIncomingPhoto, incomingPhoto, pickPhoto, type SharePhoto } from "../src/data/sharePhoto";
-import { suggestLinkTag } from "../src/data/shareSuggestions";
+import { suggestLinkTag, type LinkSuggestionMetadata } from "../src/data/shareSuggestions";
 import { parseSharedLink } from "../src/data/sharedLink";
 import { readText } from "../src/friends/clipboard";
 import { Avatar } from "../src/friends/components";
@@ -58,8 +57,8 @@ import { ScreenshotDraft } from "../src/memory/ScreenshotDraft";
 
 const closeIcon = require("../assets/figma/save-close.svg");
 const selectedIcon = require("../assets/figma/share-selected.svg");
-type ShareMetadata = LinkMetadata & { resolvedUrl?: string; description?: string; pageType?: string };
-type Preview = { url: string; source: string; metadata?: ShareMetadata };
+type ShareMetadata = LinkSuggestionMetadata;
+type Preview = { url: string; source: string; sharedTitle?: string; metadata?: ShareMetadata };
 type Step = "input" | "friends" | "compose" | "selfSave";
 type Operation = "preview" | "save" | "send" | "share" | "pick" | "analyze";
 type Kind = "link" | "photo";
@@ -73,7 +72,7 @@ async function fetchPreview(url: string, copiedTitle?: string): Promise<ShareMet
   const product = productSource(page);
   const shoppingCandidate = product || page.hostname === "naver.me";
   if (shoppingCandidate) copiedTitle = sharedProductTitle(copiedTitle, page);
-  let native: LinkMetadata | null | undefined;
+  let native: ShareMetadata | null | undefined;
   const nativePreview = overlayShare?.linkPreview ?? (isNaverPreviewPage(url) ? overlayShare?.naverLinkPreview : undefined);
   if ((product || isNaverPreviewPage(url)) && nativePreview) {
     try {
@@ -84,11 +83,13 @@ async function fetchPreview(url: string, copiedTitle?: string): Promise<ShareMet
   }
   let pageInfo: Pick<ShareMetadata, "resolvedUrl" | "description" | "pageType"> | undefined;
   const fetched =
-    native?.thumbnailUrl && (copiedTitle || native.title)
+    native?.thumbnailUrl && (copiedTitle || native.title) && (product || native.resolvedUrl)
       ? undefined
       : await loadLinkPreview(url, fetch, info => { pageInfo = info; });
   return {
-    ...pageInfo,
+    resolvedUrl: pageInfo?.resolvedUrl ?? native?.resolvedUrl,
+    description: pageInfo?.description ?? native?.description,
+    pageType: pageInfo?.pageType ?? native?.pageType,
     title: shoppingCandidate ? native?.title || fetched?.title || copiedTitle : copiedTitle || native?.title || fetched?.title,
     thumbnailUrl: native?.thumbnailUrl || fetched?.thumbnailUrl,
   };
@@ -198,7 +199,8 @@ function SaveDraft({
     initialTitle?.slice(0, 120) ?? "",
   );
   const [note, setNote] = useState("");
-  const [linkTag, setLinkTag] = useState<ShareTag>();
+  // undefined follows analysis. null records an explicit deselection.
+  const [linkTag, setLinkTag] = useState<ShareTag | null>();
   const [editingLink, setEditingLink] = useState(false);
   const previewedUrl = useRef(initialUrl);
   const [preview, setPreview] = useState<Preview | undefined>(() =>
@@ -206,11 +208,14 @@ function SaveDraft({
       ? {
           url: initialUrl,
           source: linkSource(new URL(initialUrl)),
+          sharedTitle: copiedTitle,
           metadata: { title: initialTitle ?? copiedTitle, thumbnailUrl: initialThumbnail },
         }
       : undefined,
   );
-  const [loadingSharedPreview, setLoadingSharedPreview] = useState(!!initialUrl && !(initialThumbnail && initialTitle));
+  const previewUrl = preview?.url;
+  const sharedPreviewTitle = preview?.sharedTitle;
+  const [loadingSharedPreview, setLoadingSharedPreview] = useState(!!initialUrl);
   const [selectedId, setSelectedId] = useState<string>();
   const [operation, setOperation] = useState<Operation>();
   const [status, setStatus] = useState("");
@@ -242,7 +247,7 @@ function SaveDraft({
     if (room.kind === "group") recipients.push({ kind: "group", key: `group:${room.id}`, name: chatTitle(room), room });
   }
   const selected = recipients.find(recipient => recipient.key === selectedId);
-  const tag = kind === "photo" ? photoTag : linkTag ?? (preview && suggestLinkTag(preview.url, preview.metadata));
+  const tag = kind === "photo" ? photoTag : linkTag === undefined ? preview && suggestLinkTag(preview.url, preview.metadata) : linkTag;
   const hasContent = kind === "photo" ? !!photo : !!preview;
   const validLink = !!parseSharedLink([{ shareType: "text", value: url }]);
 
@@ -268,25 +273,27 @@ function SaveDraft({
   }, []);
 
   useEffect(() => {
-    if (!initialUrl || (initialThumbnail && initialTitle)) return;
+    if (!previewUrl) return;
     let active = true;
-    const result = fetchPreview(initialUrl, copiedTitle).then(metadata => ({
+    const retained = previewUrl === initialUrl;
+    setLoadingSharedPreview(true);
+    const result = fetchPreview(previewUrl, sharedPreviewTitle).catch((): ShareMetadata => ({})).then(metadata => ({
       ...metadata,
-      title: initialTitle || metadata.title,
-      thumbnailUrl: initialThumbnail || metadata.thumbnailUrl,
+      title: (retained && initialTitle) || metadata.title || sharedPreviewTitle,
+      thumbnailUrl: (retained && initialThumbnail) || metadata.thumbnailUrl,
     }));
-    previewTask.current = { url: initialUrl, result };
+    previewTask.current = { url: previewUrl, result };
     void result.then((metadata) => {
       if (!active || previewTask.current?.result !== result) return;
       setPreview((current) =>
-        current?.url === initialUrl ? { ...current, metadata } : current,
+        current?.url === previewUrl ? { ...current, metadata } : current,
       );
       setLoadingSharedPreview(false);
     });
     return () => {
       active = false;
     };
-  }, [initialUrl, initialTitle, initialThumbnail, copiedTitle]);
+  }, [previewUrl, sharedPreviewTitle, initialUrl, initialTitle, initialThumbnail]);
   useEffect(() => {
     const stop = navigation.addListener("beforeRemove", (event) => {
       if (locked.current) event.preventDefault();
@@ -365,11 +372,12 @@ function SaveDraft({
         return;
       }
       previewedUrl.current = link.url;
+      const sharedTitle = link.title || (pastedLink.current?.url === link.url ? pastedLink.current.title : undefined);
       setPreview({
         url: link.url,
         source: linkSource(new URL(link.url)),
-        metadata: await fetchPreview(link.url, link.title ||
-          (pastedLink.current?.url === link.url ? pastedLink.current.title : undefined)),
+        sharedTitle,
+        metadata: { title: sharedTitle },
       });
       setEditingLink(false);
     });
@@ -450,6 +458,7 @@ function SaveDraft({
           tags: [tag],
         });
       } else if (kind === "link" && preview) {
+        setLinkTag(tag);
         const metadata = await metadataFor(preview);
         roomId = await sender.current!.send({
           ...target,
@@ -469,6 +478,7 @@ function SaveDraft({
   function saveOnly() {
     if (!preview || !tag) return;
     void run("save", async () => {
+      setLinkTag(tag);
       await app.saveLink(
         preview.url,
         title,
@@ -815,7 +825,7 @@ function SaveDraft({
                         disabled: busy,
                       }}
                       disabled={busy}
-                      onPress={() => kind === "photo" ? setPhotoTag(value) : setLinkTag(value)}
+                      onPress={() => kind === "photo" ? setPhotoTag(value) : setLinkTag(tag === value ? null : value)}
                       style={[s.tag, tag === value && s.selectedTag]}
                     >
                       <AppText

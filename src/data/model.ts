@@ -7,7 +7,8 @@ export type SavedLink = { id: string; url: string; title: string; source: string
 
 // Older local screenshot records only identify the account in the Storage path.
 export function visibleToAccount(link: SavedLink, userId?: string) {
-  return !link.screenshot || (link.savedBy ?? link.screenshot.path.split('/')[0]) === userId;
+  const owner = link.savedBy ?? link.screenshot?.path.split('/')[0];
+  return owner === undefined || owner === userId;
 }
 export type Profile = { displayName: string };
 export type AppData = {
@@ -84,7 +85,7 @@ export function parseData(raw: string | null): AppData {
   const links = data.links.map(link => {
     if (!link || typeof link.id !== 'string' || !link.id || ids.has(link.id) || typeof link.title !== 'string' ||
         typeof link.url !== 'string' || typeof link.createdAt !== 'string' || !Number.isFinite(Date.parse(link.createdAt)) ||
-        (link.note !== undefined && typeof link.note !== 'string') ||
+        (link.note !== undefined && typeof link.note !== 'string') || (link.savedBy !== undefined && typeof link.savedBy !== 'string') ||
         (link.tags !== undefined && (!Array.isArray(link.tags) || !link.tags.every(isShareTag)))) {
       throw new Error('저장된 링크를 읽을 수 없어요.');
     }
