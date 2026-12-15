@@ -1,17 +1,30 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
-import { createLink, emptyData, type AppData, type Conversation, type Discovery, type Friend, type Notice, type SharedLink } from './model';
+import { createLink, emptyData, refreshSavedLinkPreview, visibleToAccount, type AppData, type Conversation, type Friend, type Notice } from './model';
+import { useAuth } from '../auth/AuthProvider';
 import { createRepository } from './repository';
 import { storage } from './storage';
+import { useFriends } from '../friends/FriendProvider';
+import { useChats } from '../chat/ChatProvider';
+import { chatTitle } from '../chat/model';
+import type { LinkMetadata } from './linkMetadata';
+import { mergeSharedLink, type ShareDraft } from './linkShare';
+import { screenshotMemory, type Screenshot } from './screenshot';
+import type { ShareTag } from './linkTags';
 
 type Context = {
   data: AppData; ready: boolean; loadError: string; retry(): void;
-  friends: Friend[]; discoveries: Discovery[]; sharedLinks: SharedLink[]; conversations: Conversation[]; notices: Notice[];
-  saveLink(url: string, title: string): Promise<void>;
+  friends: Friend[]; conversations: Conversation[]; notices: Notice[];
+  saveLink(url: string, title: string, metadata?: LinkMetadata, note?: string, tag?: ShareTag): Promise<void>;
+  saveSharedLink(draft: ShareDraft & { tag: ShareTag }): Promise<void>;
+  saveScreenshot(screenshot: Screenshot, tag?: ShareTag): Promise<void>;
   setName(name: string): Promise<void>;
   setConfirmExternalLinks(value: boolean): Promise<void>;
 };
 const AppContext = createContext<Context | null>(null);
 export function AppProvider({ children }: PropsWithChildren) {
+  const userId = useAuth().session?.userId;
+  const social = useFriends();
+  const chat = useChats();
   const repository = useRef(createRepository(storage)).current;
   const [data, setData] = useState(emptyData);
   const [ready, setReady] = useState(false);
@@ -25,13 +38,40 @@ export function AppProvider({ children }: PropsWithChildren) {
   }, [repository]);
   useEffect(retry, [retry]);
   const value = useMemo<Context>(() => ({
-    data, ready, loadError, retry,
-    // These collections require server-backed data; a local save never adds to them.
-    friends: [], discoveries: [], sharedLinks: [], conversations: [], notices: [],
-    async saveLink(url, title) {
+    data: { ...data, links: data.links.filter(link => visibleToAccount(link, userId)) }, ready, loadError, retry,
+    friends: social.friends, conversations: chat.chats.map(room => ({ id: room.id, title: chatTitle(room) })), notices: social.notices,
+    async saveLink(url, title, metadata, note, tag) {
       const now = new Date().toISOString();
       const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      setData(await repository.update(current => ({ ...current, links: [createLink(url, title, current.links, id, now), ...current.links] })));
+      setData(await repository.update(current => {
+        const existing = current.links.find(link => link.url === url);
+        const refreshed = existing && refreshSavedLinkPreview(existing, title, metadata);
+        if (refreshed && refreshed !== existing) {
+          const updated = tag ? mergeSharedLink(refreshed, tag, note ?? refreshed.note ?? '') : refreshed;
+          return { ...current, links: current.links.map(link => link === existing ? updated : link) };
+        }
+        const link = createLink(url, title, current.links, id, now, metadata, note);
+        return { ...current, links: [tag ? { ...link, tags: [tag] } : link, ...current.links] };
+      }));
+    },
+    async saveSharedLink({ url, title, metadata, note, tag }) {
+      setData(await repository.update(current => {
+        const existing = current.links.find(link => link.url === url);
+        if (existing) {
+          const updated = mergeSharedLink(refreshSavedLinkPreview(existing, title, metadata), tag, note);
+          return { ...current, links: current.links.map(link => link === existing ? updated : link) };
+        }
+        const link = createLink(url, title, current.links, `${Date.now()}-${Math.random().toString(36).slice(2)}`, new Date().toISOString(), metadata, note);
+        return { ...current, links: [{ ...link, tags: [tag] }, ...current.links] };
+      }));
+    },
+    async saveScreenshot(screenshot, tag) {
+      if (!userId) throw new Error('로그인 후 다시 시도해 주세요.');
+      const memory = { ...screenshotMemory(screenshot, userId + ':' + screenshot.path, new Date().toISOString()), savedBy: userId, ...(tag ? { tags: [tag] } : {}) };
+      setData(await repository.update(current => {
+        const old = current.links.find(link => link.url === memory.url && visibleToAccount(link, userId));
+        return { ...current, links: old ? current.links.map(link => link === old ? { ...old, ...memory, id: old.id, createdAt: old.createdAt } : link) : [memory, ...current.links] };
+      }));
     },
     async setName(name) {
       setData(await repository.update(current => ({ ...current, profile: { displayName: name.trim() } })));
@@ -39,7 +79,7 @@ export function AppProvider({ children }: PropsWithChildren) {
     async setConfirmExternalLinks(confirmExternalLinks) {
       setData(await repository.update(current => ({ ...current, settings: { confirmExternalLinks } })));
     },
-  }), [data, ready, loadError, retry, repository]);
+  }), [data, ready, loadError, retry, repository, social.friends, social.notices, chat.chats, userId]);
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
 export function useApp() {

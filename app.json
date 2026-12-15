@@ -26,13 +26,21 @@
       "expo-router",
       "expo-font",
       "expo-secure-store",
+      ["expo-sharing", {
+        "android": { "enabled": false },
+        "ios": {
+          "enabled": true,
+          "activationRule": { "supportsText": true, "supportsWebUrlWithMaxCount": 1, "supportsImageWithMaxCount": 1 }
+        }
+      }],
       ["expo-splash-screen", {
         "backgroundColor": "#000000",
         "image": "./assets/native-splash-transparent.png",
         "imageWidth": 175,
         "dark": { "backgroundColor": "#000000" }
       }],
-      "./plugins/withAndroidProjectName.cjs"
+      "./plugins/withAndroidProjectName.cjs",
+      "./plugins/withAndroidOverlayShare.cjs"
     ]
   }
 }

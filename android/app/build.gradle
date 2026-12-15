@@ -82,6 +82,7 @@ def enableMinifyInReleaseBuilds = (findProperty('android.enableMinifyInReleaseBu
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
 android {
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir("generated/overlay-assets"))
     ndkVersion rootProject.ext.ndkVersion
 
     buildToolsVersion rootProject.ext.buildToolsVersion
@@ -151,6 +152,14 @@ android {
         }
     }
 }
+
+// The native overlay uses the same original design assets as the Expo screens.
+tasks.register("syncOverlayAssets", Sync) {
+    into(layout.buildDirectory.dir("generated/overlay-assets"))
+    from("${projectRoot}/assets/fonts") { into("fonts") }
+    from("${projectRoot}/assets/figma/share-selected.svg") { into("figma") }
+}
+tasks.named("preBuild").configure { dependsOn("syncOverlayAssets") }
 
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin

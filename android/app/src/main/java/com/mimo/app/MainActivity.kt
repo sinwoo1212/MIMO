@@ -1,6 +1,7 @@
 package com.mimo.app
 import expo.modules.splashscreen.SplashScreenManager
 
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 
@@ -13,6 +14,8 @@ import expo.modules.ReactActivityDelegateWrapper
 
 class MainActivity : ReactActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
+    CopiedLinkNotification.acceptTap(this, intent)
+    if (savedInstanceState == null) acceptShare(intent)
     // Set the theme to AppTheme BEFORE onCreate to support
     // coloring the background, status bar, and navigation bar.
     // This is required for expo-splash-screen.
@@ -21,6 +24,30 @@ class MainActivity : ReactActivity() {
     SplashScreenManager.registerOnActivity(this)
     // @generated end expo-splashscreen
     super.onCreate(null)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    CopiedLinkNotification.acceptTap(this, intent)
+    acceptShare(intent)
+    if (hasWindowFocus()) captureCopiedLink()
+    super.onNewIntent(intent)
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    if (hasFocus) captureCopiedLink()
+    super.onWindowFocusChanged(hasFocus)
+  }
+
+  private fun acceptShare(intent: Intent) {
+    ShareFiles.accept(applicationContext, intent) {
+      reactHost?.currentReactContext?.emitDeviceEvent("mimoShareReady")
+    }
+  }
+
+  private fun captureCopiedLink() {
+    if (CopiedLinkNotification.capture(this)) {
+      reactHost?.currentReactContext?.emitDeviceEvent("mimoCopiedLinkReady")
+    }
   }
 
   /**

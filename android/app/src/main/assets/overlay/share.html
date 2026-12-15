@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src file:; img-src data: file:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>MIMO 링크 공유</title>
+<style>
+@font-face{font-family:Pretendard;src:url('../fonts/Pretendard-Regular.otf');font-weight:400}
+@font-face{font-family:Pretendard;src:url('../fonts/Pretendard-Medium.otf');font-weight:500}
+@font-face{font-family:Pretendard;src:url('../fonts/Pretendard-SemiBold.otf');font-weight:600}
+@font-face{font-family:Pretendard;src:url('../fonts/Pretendard-Bold.otf');font-weight:700}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;background:transparent;font-family:Pretendard,sans-serif;color:#191b1e;font-size:14px;line-height:1.4}button,input,textarea{font:inherit}button{cursor:pointer;border:0;color:inherit}button:disabled{cursor:default;opacity:.4}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #74777f;outline-offset:3px}[hidden]{display:none!important}
+.backdrop{position:fixed;inset:0;background:rgba(0,0,0,.28)}.sheet{position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;max-height:calc(100% - 12px);display:flex;flex-direction:column;gap:20px;padding:20px 24px 30px;background:#fff;border-radius:30px 30px 0 0;overflow:hidden}.sheet.compose{gap:24px;padding-top:24px}.header{display:flex;gap:12px;align-items:center;flex-shrink:0;height:32px}.header h1{flex:1;font-size:22px;font-weight:700;line-height:31px;margin:0}.close{font-size:22px;line-height:32px;background:transparent;color:#696e79;padding:6px 10px;margin:-6px -10px -6px 0;min-height:44px;min-width:44px}.scroll{overflow:auto;overscroll-behavior:contain;min-height:0}.content{display:flex;flex-direction:column;gap:20px}.compose .content{gap:24px}.friends{display:flex;flex-direction:column;gap:20px}.friend{width:100%;display:flex;align-items:center;gap:12px;padding:8px 0;min-height:64px;background:#fff;text-align:left}.avatar{width:48px;height:48px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;background:#e9e9ee;flex-shrink:0;font-weight:600;font-size:17px}.avatar img{height:100%;width:100%;object-fit:cover}.info{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}.name{font-size:16px;font-weight:600;line-height:23px;overflow:hidden;text-overflow:ellipsis}.caption{font-size:12px;line-height:17px;color:#74777f}.check{width:24px;height:24px;flex-shrink:0}.primary,.secondary{width:100%;padding:16px 20px;border-radius:18px;font-size:16px;font-weight:600;line-height:22px;min-height:54px}.primary{background:#000;color:#fff}.secondary{background:#fff}.recipient{display:flex;align-items:center;gap:16px;padding:12px 16px;background:#f7f8fa;border-radius:18px;text-align:left;width:100%}.portrait{display:flex;flex-direction:column;align-items:center;gap:6px;width:58px;flex-shrink:0}.portrait .avatar{width:52px;height:52px}.portrait span{max-width:58px;font-size:12px;font-weight:500;line-height:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.section{display:flex;flex-direction:column;gap:12px}.section h2{font-size:16px;font-weight:600;line-height:23px;margin:0}.tags{display:flex;gap:8px}.tag{flex:1;min-width:0;padding:10px 0;border-radius:99px;background:#fff;color:#73777e;font-size:13px;font-weight:500;line-height:18px;white-space:nowrap}.tag[aria-checked=true]{background:#191b1e;color:white}.detail{font-size:12px;line-height:17px;color:#696e79;margin:0}.memo-heading{display:flex;align-items:center;gap:8px}.memo-box{display:flex;flex-direction:column;gap:12px;border:1px solid #e3e5e9;border-radius:16px;background:#f7f8fa;padding:16px 16px 12px}textarea{padding:0;resize:none;min-height:44px;line-height:20px;font-size:14px;color:#191b1e;border:0;background:transparent;width:100%}textarea::placeholder{color:#696e79}.counter{text-align:right}.error{font-size:13px;color:#a12d35;margin:0}.url-field{display:flex;align-items:center;gap:8px;background:#f7f8fa;border-radius:16px;padding:8px 12px}.url-field input{min-width:0;flex:1;border:0;background:transparent;padding:8px 0;font-size:14px}.url-field button{background:transparent;min-height:44px;font-weight:600}.utility{background:transparent;text-align:center;min-height:44px;font-size:13px;color:#696e79}.empty{display:flex;flex-direction:column;gap:12px}.status{font-size:13px;margin:0;color:#696e79}
+.title-input{width:100%;min-height:44px;padding:10px 14px;border:0;border-radius:16px;background:#f7f7f9;font-size:15px;color:#191b1e}
+</style>
+</head>
+<body>
+<div class="backdrop" id="backdrop" aria-label="공유 모달 닫기"></div>
+<main class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="heading">
+  <header class="header"><h1 id="heading">친구에게 보내기</h1><button class="close" id="close" aria-label="닫기">✕</button></header>
+  <div class="scroll" id="scroll"><div class="content">
+    <div class="url-field" id="urlField"><input id="url" aria-label="링크 주소" type="url" placeholder="링크를 입력해 주세요" autocomplete="off"><button id="paste">붙여넣기</button></div>
+    <p class="status" id="loading">받는 사람을 불러오는 중이에요.</p>
+    <div class="friends" id="friends"></div>
+    <div class="empty" id="empty" hidden><p class="detail">링크를 보낼 친구를 추가해 주세요.</p><button class="utility" id="openFriends">MIMO에서 친구 추가</button></div>
+    <button class="recipient" id="recipient" aria-label="받는 사람 다시 선택" hidden><div class="portrait" id="portrait"></div><div class="info"><div class="name" id="recipientName"></div><p class="detail">선택한 콘텐츠와 함께 전달돼요.</p></div></button>
+    <section class="section" id="titleSection" hidden><h2><label for="linkTitle">링크 제목</label></h2><input class="title-input" id="linkTitle" type="text" placeholder="링크에서 가져온 제목 사용" maxlength="120"></section>
+    <section class="section" id="tagSection" hidden><h2>태그</h2><div class="tags" role="radiogroup" aria-label="보내고 싶은 마음"><button class="tag" role="radio" aria-checked="false">사고 싶어</button><button class="tag" role="radio" aria-checked="false">가고 싶어</button><button class="tag" role="radio" aria-checked="false">재미있어</button></div><p class="detail">보내고 싶은 마음을 골라주세요.</p></section>
+    <section class="section" id="memoSection" hidden><div class="memo-heading"><h2>한 줄 메모</h2><span class="detail">선택</span></div><div class="memo-box"><textarea id="memo" aria-label="한 줄 메모" placeholder="함께 보내고 싶은 말을 적어보세요." maxlength="100" rows="2"></textarea><p class="detail counter" id="counter">0 / 100</p></div></section>
+    <p id="error" class="error" role="alert" hidden></p>
+    <button class="utility" id="retry" hidden>받는 사람 목록 다시 불러오기</button>
+    <button class="utility" id="openApp" hidden>MIMO에서 로그인 확인</button>
+    <button class="primary" id="send" disabled>친구를 선택해 주세요</button>
+    <button class="secondary" id="kakao">카카오톡 친구에게 공유</button>
+    <p id="success" class="status" role="status" hidden>전송했어요. 보고 있던 화면으로 돌아가요.</p>
+  </div></div>
+</main>
+<script>
+(() => {
+  'use strict';
+  const byId = id => document.getElementById(id);
+  const state = {friends:[],selected:null,step:'friends',url:'',tag:'',busy:false,loading:true,failed:false,manual:false,avatars:new Map()};
+  const post = (type, fields={}) => { if(window.MimoOverlay)window.MimoOverlay.postMessage(JSON.stringify({type,...fields})); };
+  function avatar(friend) {
+    const box=document.createElement('div');box.className='avatar';box.dataset.friend=friend.id;
+    const image=state.avatars.get(friend.id);
+    if(image){const img=document.createElement('img');img.src=image;img.alt='';box.append(img);}
+    else box.textContent=Array.from(friend.name||friend.username||'?')[0];
+    return box;
+  }
+  function selected(){return state.friends.find(friend=>friend.id===state.selected);}
+  function renderFriends(){
+    byId('friends').replaceChildren();
+    for(const friend of state.friends){
+      const row=document.createElement('button');row.className='friend';row.setAttribute('aria-label',friend.name);row.setAttribute('aria-pressed',String(friend.id===state.selected));
+      row.append(avatar(friend));
+      const info=document.createElement('div');info.className='info';
+      const name=document.createElement('div');name.className='name';name.textContent=friend.name;
+      const caption=document.createElement('div');caption.className='caption';caption.textContent=friend.roomId?'그룹 채팅 · '+friend.memberCount+'명':'MIMO 친구';info.append(name,caption);row.append(info);
+      if(friend.id===state.selected){const check=document.createElement('img');check.src='../figma/share-selected.svg';check.className='check';check.width=24;check.height=24;check.alt='';row.append(check);}
+      row.disabled=state.busy;
+      row.onclick=()=>{state.selected=friend.id;renderFriends();update();};byId('friends').append(row);
+    }
+  }
+  function update(){
+    const friend=selected(),compose=state.step==='compose';
+    byId('sheet').classList.toggle('compose',compose);
+    byId('friends').hidden=compose;byId('empty').hidden=compose||state.loading||state.friends.length>0||state.failed;
+    byId('loading').hidden=!state.loading;
+    for(const id of ['recipient','titleSection','tagSection','memoSection'])byId(id).hidden=!compose;
+    byId('kakao').hidden=compose;byId('kakao').disabled=state.busy||!state.url.trim();
+    byId('urlField').hidden=!state.manual;
+    byId('send').textContent=state.busy?'보내는 중…':friend?friend.name+'에게 보내기':'친구를 선택해 주세요';
+    byId('send').disabled=state.busy||!friend||!state.url.trim()||(compose&&!state.tag);
+    byId('memo').disabled=state.busy;byId('url').disabled=state.busy;byId('paste').disabled=state.busy;
+    byId('linkTitle').disabled=state.busy;
+    byId('close').disabled=state.busy;byId('recipient').disabled=state.busy;
+    for(const button of document.querySelectorAll('.tag')){button.disabled=state.busy;button.setAttribute('aria-checked',String(button.textContent===state.tag));}
+    if(friend){
+      const portrait=byId('portrait');portrait.replaceChildren(avatar(friend));const name=document.createElement('span');name.textContent=friend.name;portrait.append(name);
+      byId('recipientName').textContent=friend.name+'에게 보내요';
+    }
+  }
+  function step(value){if(state.busy)return;state.step=value;document.activeElement.blur();post('hideKeyboard');byId('error').hidden=true;byId('scroll').scrollTop=0;update();}
+  function close(){if(!state.busy)post('close');}
+  byId('close').onclick=close;byId('backdrop').onclick=close;
+  byId('recipient').onclick=()=>step('friends');
+  byId('paste').onclick=()=>post('paste');
+  byId('url').oninput=event=>{if(state.url!==event.target.value)byId('linkTitle').value='';state.url=event.target.value;const friend=selected();byId('send').disabled=state.busy||!friend||!state.url.trim()||(state.step==='compose'&&!state.tag);byId('kakao').disabled=!state.url.trim();};
+  byId('memo').oninput=event=>{byId('counter').textContent=event.target.value.length+' / 100';};
+  for(const button of document.querySelectorAll('.tag'))button.onclick=()=>{state.tag=button.textContent;update();};
+  byId('send').onclick=()=>{
+    if(byId('send').disabled)return;
+    try {const address=new URL(state.url.trim());if(!['https:','http:'].includes(address.protocol)||!address.hostname.includes('.')||address.username||address.password||state.url.length>8192)throw Error();state.url=address.href;byId('url').value=state.url;}
+    catch {state.manual=true;byId('error').textContent='올바른 http 또는 https 링크를 입력해 주세요.';byId('error').hidden=false;update();return;}
+    if(state.step==='friends'){step('compose');return;}
+    state.busy=true;update();renderFriends();
+    const friend=selected();
+    const target=friend.roomId?{roomId:friend.roomId}:{friendId:friend.id};
+    post('send',{...target,url:state.url,tag:state.tag,note:byId('memo').value,title:byId('linkTitle').value});
+  };
+  byId('retry').onclick=()=>post('load');
+  byId('openApp').onclick=()=>post('openApp');byId('openFriends').onclick=()=>post('openApp');
+  byId('kakao').onclick=()=>post('kakao',{url:state.url,note:byId('memo').value});
+  window.mimo={back:close,receive(type,data){
+    if(type==='init'||type==='link'){state.url=data.url||'';state.manual=!state.url;byId('url').value=state.url;byId('linkTitle').value=data.title||'';if(data.missing){byId('error').textContent='복사한 웹 링크를 읽지 못했어요. 링크를 입력하거나 붙여넣어 주세요.';byId('error').hidden=false;}}
+    if(type==='loading'){state.loading=true;state.failed=false;byId('retry').hidden=true;byId('openApp').hidden=true;byId('error').hidden=true;}
+    if(type==='friends'){state.friends=data.friends;state.loading=false;state.failed=false;renderFriends();}
+    if(type==='avatar'&&typeof data.data==='string'&&/^data:image\/(png|jpeg|webp|gif);base64,/.test(data.data)){state.avatars.set(data.id,data.data);renderFriends();}
+    if(type==='error'){state.busy=false;state.loading=false;state.failed=true;byId('error').textContent=data.message;byId('error').hidden=false;byId('retry').hidden=state.friends.length>0;byId('openApp').hidden=!/로그인/.test(data.message);renderFriends();}
+    if(type==='sent'){byId('success').hidden=false;byId('error').hidden=true;byId('send').textContent='전송 완료';return;}
+    update();
+  }};
+  update();post('ready');
+})();
+</script>
+</body>
+</html>

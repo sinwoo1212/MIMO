@@ -1,4 +1,9 @@
 <resources>
+  <string name="naver_copy_service">MIMO 링크 복사 알림</string>
+  <string name="naver_copy_description">다른 앱에서 링크 복사 완료 문구를 확인해 알림을 띄워요. 팝업의 접근성 텍스트는 저장하거나 전송하지 않아요. 클립보드는 알림을 눌러 MIMO가 열리거나 MIMO 공유 창에 포커스가 있을 때 읽어요.</string>
+  <string name="naver_copy_notification_title">복사한 링크를 저장할까요?</string>
+  <string name="naver_copy_notification_body">MIMO에서 링크를 확인하고 저장하거나 친구에게 보낼 수 있어요.</string>
   <string name="app_name">mimo.</string>
+  <string name="share_into_scheme" translatable="false">mimo</string>
   <string name="expo_splash_screen_resize_mode" translatable="false">contain</string>
 </resources>
