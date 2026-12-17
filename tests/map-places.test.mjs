@@ -79,6 +79,76 @@ test('Naver map center and an unrelated Apollo coordinate must not become the sa
   assert.equal(result.place.longitude, null);
 });
 
+test('self-referencing canonical short link uses verified og detail and falls back to desktop Place data', async () => {
+  const short = 'https://naver.me/example';
+  const desktop = 'https://pcmap.place.naver.com/place/123456/home';
+  const state = { 'PlaceDetailBase:123456': { id: '123456', name: 'Cafe', category: 'Cafe', roadAddress: '서울 성동구', coordinate: { x: '127.05', y: '37.54' } } };
+  const requests = [];
+  const result = await resolveMapPlace(short, {}, async url => {
+    requests.push(url);
+    if (url === short) return html(`<link rel="canonical" href="${short}"><meta property="og:url" content="${naver}">`);
+    if (url === naverPage) return new Response('Unavailable', { status: 403 });
+    if (url === desktop) return html(`<script>window.__APOLLO_STATE__ = ${JSON.stringify(state)};</script>`);
+    throw new Error('Unexpected URL');
+  });
+  assert.deepEqual(requests, [short, naverPage, desktop]);
+  assert.equal(result.place.latitude, 37.54);
+  assert.equal(result.place.longitude, 127.05);
+  assert.equal(result.reason, 'resolved');
+});
+
+test('provider failures are distinguishable without assigning unverified coordinates', async () => {
+  const result = await resolveMapPlace('https://naver.me/example', {}, async () => new Response('Denied', { status: 403 }));
+  assert.equal(result.place, null);
+  assert.equal(result.reason, 'provider_http_error');
+  assert.equal(result.httpStatus, 403);
+});
+
+test('Naver 429 honors Retry-After and does not try another web endpoint', async () => {
+  const requests = [];
+  const short = 'https://naver.me/example';
+  const result = await resolveMapPlace(short, {}, async url => {
+    requests.push(url);
+    if (url === short) return Response.redirect(naver);
+    return new Response('Rate limited', { status: 429, headers: { 'Retry-After': '7200' } });
+  });
+  assert.deepEqual(requests, [short, naverPage]);
+  assert.equal(result.reason, 'provider_rate_limited');
+  assert.equal(result.place.provider_place_id, '123456');
+  assert.equal(result.place.latitude, null);
+  assert.equal(result.retrySeconds, 7200);
+  assert.equal(result.webRetrySeconds, 7200);
+  const skipped = await resolveMapPlace(naver, {}, async () => assert.fail('No web request during provider backoff'), { webRetrySeconds: 7200 });
+  assert.equal(skipped.place.provider_place_id, '123456');
+  assert.equal(skipped.retrySeconds, 7200);
+});
+
+test('cached Naver identity and saved title use official API only for exact returned Naver ID', async () => {
+  const short = 'https://naver.me/example';
+  const cachedPlace = { provider: 'naver', provider_place_id: '123456', canonical_url: naverPage,
+    name: null, category: null, region: null, address: null, latitude: null, longitude: null };
+  const keys = { naverId: 'test-id', naverSecret: 'test-secret' };
+  const wrong = { title: 'Cafe', link: 'https://m.place.naver.com/place/999/home', mapx: '1290000000', mapy: '350000000' };
+  const right = { title: '<b>Cafe</b>', link: naverPage, mapx: '1270512300', mapy: '375445600', category: 'Cafe', roadAddress: 'Seoul' };
+  const context = { cachedPlace, titleHint: 'Cafe', webRetrySeconds: 7200 };
+  const requests = [];
+  const result = await resolveMapPlace(short, keys, async (url, options) => {
+    requests.push(url.origin);
+    assert.equal(url.searchParams.get('query'), 'Cafe');
+    assert.equal(options.headers['X-Naver-Client-Id'], 'test-id');
+    return Response.json({ items: [wrong, right] });
+  }, context);
+  assert.deepEqual(requests, ['https://openapi.naver.com']);
+  assert.equal(result.place.name, 'Cafe');
+  assert.equal(result.place.latitude, 37.54456);
+  assert.equal(result.place.longitude, 127.05123);
+  const rejected = await resolveMapPlace(short, keys, async () => Response.json({ items: [wrong] }), context);
+  assert.equal(rejected.place.latitude, null);
+  assert.equal(rejected.reason, 'provider_rate_limited');
+  const kakaoOnly = await resolveMapPlace(short, { kakao: 'test-key' }, async () => assert.fail('Cannot resolve Naver ID through Kakao'), context);
+  assert.equal(kakaoOnly.place.latitude, null);
+});
+
 test('Kakao short links only enrich against an exact place ID from the Local API', async () => {
   const short = 'https://kko.to/demo';
   const response = await resolveMapPlace(short, { kakao: 'test-key' }, async (url, options) => {
@@ -96,6 +166,15 @@ test('Kakao short links only enrich against an exact place ID from the Local API
   assert.equal(response.place.latitude, 37.498);
   assert.equal(response.place.category, '음식점 > 카페');
   assert.equal(response.place.region, '서울 강남구 역삼동');
+});
+
+test('saved Kakao title and exact ID allow official Local API lookup without web scraping', async () => {
+  const result = await resolveMapPlace(kakao, { kakao: 'test-key' }, async url => {
+    assert.equal(url.origin, 'https://dapi.kakao.com');
+    return Response.json({ documents: [{ id: '654321', place_url: kakao, place_name: 'Cafe', x: '127.028', y: '37.498' }] });
+  }, { titleHint: 'Cafe' });
+  assert.equal(result.place.latitude, 37.498);
+  assert.equal(result.place.longitude, 127.028);
 });
 
 test('missing coordinates stay null and a short link never follows unrelated redirect destinations', async () => {

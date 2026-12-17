@@ -146,12 +146,15 @@ function withPageData(place: MapPlace, data: ReturnType<typeof pageData>) {
   };
 }
 
-async function enrich(place: MapPlace, keys: ProviderKeys, request: Fetch, signal: AbortSignal) {
-  if (!place.name || (place.address && place.category && place.latitude !== null)) return place;
+async function enrich(place: MapPlace, keys: ProviderKeys, request: Fetch, signal: AbortSignal, titleHint?: string) {
+  const searchName = place.name ?? clean(titleHint, 120);
+  if (!searchName || /^(?:네이버(?: 지도| 플레이스)?|카카오맵|NAVER Map|Kakao Map)$/i.test(searchName)
+    || (place.address && place.category && place.latitude !== null)) return place;
   const kakao = place.provider === 'kakao';
   if (kakao ? !keys.kakao : !(keys.naverId && keys.naverSecret)) return place;
   const endpoint = new URL(kakao ? 'https://dapi.kakao.com/v2/local/search/keyword.json' : 'https://openapi.naver.com/v1/search/local.json');
-  endpoint.searchParams.set('query', [place.name, place.address].filter(Boolean).join(' ').slice(0, 300));
+  // A saved title is only a search term, never proof of identity.
+  endpoint.searchParams.set('query', [searchName, place.address].filter(Boolean).join(' ').slice(0, 300));
   endpoint.searchParams.set(kakao ? 'size' : 'display', kakao ? '15' : '5');
   const headers: Record<string, string> = kakao ? { Authorization: `KakaoAK ${keys.kakao}` } : {
     'X-Naver-Client-Id': keys.naverId!, 'X-Naver-Client-Secret': keys.naverSecret!,
@@ -167,53 +170,129 @@ async function enrich(place: MapPlace, keys: ProviderKeys, request: Fetch, signa
     if (!match) return place;
     const address = clean(kakao ? match.road_address_name : match.roadAddress, 300) ?? clean(kakao ? match.address_name : match.address, 300) ?? place.address;
     const geo = kakao ? coordinates(match.y, match.x) : coordinates(decimal(match.mapy) / 1e7, decimal(match.mapx) / 1e7);
-    return { ...place, name: clean(match.place_name) ?? place.name, category: clean(kakao ? match.category_name : match.category) ?? place.category,
+    return { ...place, name: clean(kakao ? match.place_name : typeof match.title === 'string' ? match.title.replace(/<\/?b>/gi, '') : null) ?? place.name, category: clean(kakao ? match.category_name : match.category) ?? place.category,
       address, region: regionFromAddress(clean(kakao ? match.address_name : match.address, 300)) ?? regionFromAddress(address) ?? place.region,
       ...(geo.latitude !== null ? geo : {}) };
   } catch { return place; }
 }
 
-export type Resolution = { place: MapPlace | null; retrySeconds: number };
-export async function resolveMapPlace(input: string, keys: ProviderKeys = {}, request: Fetch = fetch): Promise<Resolution> {
+export type Resolution = { place: MapPlace | null; retrySeconds: number; reason?: string; httpStatus?: number; webRetrySeconds?: number };
+export type ResolutionContext = { titleHint?: string; cachedPlace?: MapPlace; webRetrySeconds?: number };
+function rateLimitDelay(response: Response) {
+  const retry = response.headers.get('retry-after');
+  const seconds = retry && /^\d+$/.test(retry) ? Number(retry) : retry ? Math.ceil((Date.parse(retry) - Date.now()) / 1000) : 0;
+  return Math.min(2592000, Math.max(3600, Number.isFinite(seconds) ? seconds : 0));
+}
+export async function resolveMapPlace(input: string, keys: ProviderKeys = {}, request: Fetch = fetch, context: ResolutionContext = {}): Promise<Resolution> {
   const initial = parseMapLink(input);
-  const unsupported = { place: null, retrySeconds: 7 * 86400 };
-  const unavailable = { place: null, retrySeconds: 3600 };
+  const unsupported = { place: null, retrySeconds: 7 * 86400, reason: 'unsupported_link' };
+  const unavailable = { place: null, retrySeconds: 3600, reason: 'place_identity_missing' };
   if (!initial) return unsupported;
-  const signal = AbortSignal.timeout(6500);
+  const signal = AbortSignal.timeout(15000);
+  const headers = { Accept: 'text/html', 'Accept-Language': 'ko-KR,ko;q=0.9' };
   let next = initial;
   let followingDetailRedirect = false;
-  let place: MapPlace | null = null;
+  const cached = context.cachedPlace;
+  let place: MapPlace | null = cached?.provider === initial.provider && /^\d{1,20}$/.test(cached.provider_place_id)
+    && (!initial.place || initial.place.provider_place_id === cached.provider_place_id) ? cached : null;
+  if (!place && initial.place) place = { provider: initial.provider, ...initial.place, name: null, category: null, region: null, address: null, latitude: null, longitude: null };
+  let reason = 'place_identity_missing';
+  let httpStatus: number | undefined;
+  let webRetrySeconds = context.webRetrySeconds ?? 0;
   const visited = new Set<string>();
   try {
-    for (let hop = 0; hop < 5; hop++) {
+    // Prefer the official search API for an already identified but unlocated place.
+    // A title hint is never sufficient without an exact returned provider ID.
+    const earlySearch = !!place && place.latitude === null && !!(place.name || context.titleHint)
+      && (place.provider === 'kakao' ? !!keys.kakao : !!(keys.naverId && keys.naverSecret));
+    const previousName = place?.name;
+    if (place && earlySearch) {
+      place = await enrich(place, keys, request, signal, context.titleHint);
+      if (place.latitude !== null) return { place, retrySeconds: 30 * 86400, reason: 'resolved' };
+    }
+    for (let hop = 0; hop < 5 && !webRetrySeconds; hop++) {
       const identity = next.place;
-      if (identity) place = { provider: next.provider, ...identity, name: null, category: null, region: null, address: null, latitude: null, longitude: null };
+      if (identity && place?.provider_place_id !== identity.provider_place_id) place = { provider: next.provider, ...identity, name: null, category: null, region: null, address: null, latitude: null, longitude: null };
       const current = followingDetailRedirect ? next.url.href : identity?.canonical_url ?? next.url.href;
       if (visited.has(current)) break;
       visited.add(current);
-      const response = await request(current, { redirect: 'manual', signal, headers: { Accept: 'text/html', 'Accept-Language': 'ko-KR,ko;q=0.9' } });
+      const response = await request(current, { redirect: 'manual', signal, headers });
+      httpStatus = response.status;
+      if (response.status === 429) {
+        webRetrySeconds = rateLimitDelay(response);
+        void response.body?.cancel();
+        reason = 'provider_rate_limited';
+        break;
+      }
       let destination: string | undefined;
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         destination = response.headers.get('location') ?? undefined;
         void response.body?.cancel();
       } else if (response.ok && response.headers.get('content-type')?.toLowerCase().startsWith('text/html')) {
-        const page = pageData(await readText(response, 1024 * 1024));
+        const page = pageData(await readText(response, 2 * 1024 * 1024));
         if (place) { place = withPageData(place, page); break; }
         const refresh = page.meta.get('refresh')?.match(/^\s*\d+(?:\.\d+)?\s*;\s*url\s*=\s*(.+)$/i)?.[1];
-        destination = refresh?.trim().replace(/^['"]|['"]$/g, '') ?? page.meta.get('canonical') ?? page.meta.get('og:url');
+        // A short-link page can contain a self-referencing canonical URL.
+        // Prefer an actual same-provider detail target, not the self reference.
+        const targets = [refresh?.trim().replace(/^['"]|['"]$/g, ''), page.meta.get('canonical'), page.meta.get('og:url')]
+          .flatMap(value => {
+            if (!value) return [];
+            try {
+              const target = parseMapLink(new URL(value, current).href);
+              return target?.provider === initial.provider && !visited.has(target.url.href) ? [target] : [];
+            } catch { return []; }
+          });
+        destination = (targets.find(target => !!target.place) ?? targets[0])?.url.href;
       } else {
         void response.body?.cancel();
-        return place ? { place, retrySeconds: 3600 } : unavailable;
+        reason = response.ok ? 'page_not_html' : 'provider_http_error';
+        break;
       }
-      if (!destination) break;
+      if (!destination) { reason = 'redirect_missing'; break; }
       const target = parseMapLink(new URL(destination, current).href);
       if (!target || target.provider !== initial.provider) return place ? { place, retrySeconds: 86400 } : unsupported;
       if (identity && target.place?.provider_place_id !== identity.provider_place_id) break;
       followingDetailRedirect = !!identity;
       next = target;
     }
-    if (!place) return unavailable;
-    place = await enrich(place, keys, request, signal);
-    return { place, retrySeconds: place.latitude !== null && place.address && place.category ? 30 * 86400 : 86400 };
-  } catch { return place ? { place, retrySeconds: 3600 } : unavailable; }
+    if (!place) return { ...unavailable, reason: webRetrySeconds ? 'provider_rate_limited' : reason, httpStatus,
+      retrySeconds: webRetrySeconds || unavailable.retrySeconds, ...(webRetrySeconds ? { webRetrySeconds } : {}) };
+    // The desktop Place document is another first-party representation of the
+    // very same verified ID. Try it when mobile HTML contains no coordinates.
+    if (place.provider === 'naver' && place.latitude === null && !signal.aborted && !webRetrySeconds) {
+      let desktop = `https://pcmap.place.naver.com/place/${place.provider_place_id}/home`;
+      try {
+        for (let hop = 0; hop < 3; hop++) {
+          const response = await request(desktop, { redirect: 'manual', signal, headers });
+          httpStatus = response.status;
+          if (response.status === 429) {
+            webRetrySeconds = rateLimitDelay(response);
+            void response.body?.cancel();
+            reason = 'provider_rate_limited';
+            break;
+          }
+          if ([301, 302, 303, 307, 308].includes(response.status)) {
+            const destination = response.headers.get('location');
+            void response.body?.cancel();
+            if (!destination) break;
+            const target = parseMapLink(new URL(destination, desktop).href);
+            if (target?.provider !== 'naver' || target.place?.provider_place_id !== place.provider_place_id || target.url.href === desktop) break;
+            desktop = target.url.href;
+            continue;
+          }
+          if (response.ok && response.headers.get('content-type')?.toLowerCase().startsWith('text/html')) {
+            const alternate = withPageData(place, pageData(await readText(response, 2 * 1024 * 1024)));
+            place = { ...place, name: alternate.name ?? place.name, address: alternate.address ?? place.address,
+              category: alternate.category ?? place.category, region: alternate.region ?? place.region,
+              ...(alternate.latitude !== null ? { latitude: alternate.latitude, longitude: alternate.longitude } : {}) };
+          } else { void response.body?.cancel(); reason = response.ok ? 'page_not_html' : 'provider_http_error'; }
+          break;
+        }
+      } catch { reason = 'desktop_request_failed'; }
+    }
+    if (!earlySearch || (!previousName && place.name)) place = await enrich(place, keys, request, signal, context.titleHint);
+    return { place, retrySeconds: place.latitude !== null && place.address && place.category ? 30 * 86400 : webRetrySeconds || 3600,
+      reason: place.latitude !== null ? 'resolved' : webRetrySeconds ? 'provider_rate_limited' : reason === 'provider_http_error' || reason === 'desktop_request_failed' ? reason : 'coordinates_missing', httpStatus,
+      ...(webRetrySeconds ? { webRetrySeconds } : {}) };
+  } catch { return { place, retrySeconds: 3600, reason: signal.aborted ? 'timeout' : 'request_failed', httpStatus }; }
 }

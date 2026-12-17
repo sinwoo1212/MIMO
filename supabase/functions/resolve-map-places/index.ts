@@ -1,5 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.119.2';
-import { parseMapLink } from '../../../src/data/mapLinks.ts';
+import { parseMapLink, type MapPlace } from '../../../src/data/mapLinks.ts';
 import { resolveMapPlace } from './resolver.ts';
 
 const headers = {
@@ -44,10 +44,60 @@ Deno.serve(async (request: Request) => {
     kakao: Deno.env.get('KAKAO_REST_API_KEY'), naverId: Deno.env.get('NAVER_SEARCH_CLIENT_ID'),
     naverSecret: Deno.env.get('NAVER_SEARCH_CLIENT_SECRET'),
   };
-  const writes = await Promise.all(jobs.map(async job => {
-    const { place, retrySeconds } = await resolveMapPlace(job.url, keys);
-    return service.rpc('finish_mimo_map_link', { original_url: job.url, place_data: place, retry_seconds: retrySeconds });
-  }));
+  if (!jobs.length) return reply(200, { processed: 0 });
+  const jobUrls = jobs.map(job => job.url);
+  const cached = new Map<string, MapPlace>();
+  const titles = new Map<string, string>();
+  // Only read cached places for URLs claimed for the authenticated viewer.
+  const { data: resolutions } = await service.from('mimo_map_link_resolutions')
+    .select('url,place:mimo_map_places(provider,provider_place_id,canonical_url,name,category,region,address,latitude,longitude)')
+    .in('url', jobUrls);
+  for (const row of resolutions ?? []) {
+    const place = Array.isArray(row.place) ? row.place[0] : row.place;
+    if (place) cached.set(row.url, place as MapPlace);
+  }
+  const searchUrls = jobUrls.filter(value => parseMapLink(value)?.provider === 'kakao' ? !!keys.kakao : !!(keys.naverId && keys.naverSecret));
+  if (searchUrls.length) {
+    const { data: saves } = await service.from('mimo_saved_map_memories').select('url,title')
+      .eq('user_id', user.id).in('url', searchUrls).order('created_at', { ascending: false }).limit(100);
+    for (const row of saves ?? []) if (row.title && !titles.has(row.url)) titles.set(row.url, row.title);
+    const missing = searchUrls.filter(value => !titles.has(value));
+    if (missing.length) {
+      const { data: members } = await service.from('mimo_chat_members').select('room_id').eq('user_id', user.id);
+      // Bound the query size; every queried room must belong to this viewer.
+      const rooms = (members ?? []).map(row => row.room_id);
+      for (let i = 0; i < rooms.length && missing.some(value => !titles.has(value)); i += 100) {
+        const { data: shares } = await service.from('mimo_shared_memories').select('link_data')
+          .in('room_id', rooms.slice(i, i + 100)).in('link_data->>url', missing)
+          .order('created_at', { ascending: false }).limit(100);
+        for (const row of shares ?? []) {
+          const link = row.link_data;
+          if (typeof link?.url === 'string' && typeof link?.title === 'string' && link.title && !titles.has(link.url)) titles.set(link.url, link.title);
+        }
+      }
+    }
+  }
+  // Do not issue a burst of requests to a provider that has just rate-limited us.
+  const providers = ['naver', 'kakao'] as const;
+  const writes = (await Promise.all(providers.map(async provider => {
+    const results = [];
+    let webRetrySeconds = 0;
+    for (const job of jobs.filter(job => parseMapLink(job.url)?.provider === provider)) {
+      const resolution = await resolveMapPlace(job.url, keys, fetch, {
+        cachedPlace: cached.get(job.url), titleHint: titles.get(job.url), webRetrySeconds,
+      });
+      const { place, retrySeconds, reason, httpStatus } = resolution;
+      webRetrySeconds = Math.max(webRetrySeconds, resolution.webRetrySeconds ?? 0);
+      const result = await service.rpc('finish_mimo_map_link', { original_url: job.url, place_data: place, retry_seconds: retrySeconds });
+      // No raw URLs, account identifiers, credentials, names, or coordinates in logs.
+      console.info('[map-resolution-v4]', JSON.stringify({ provider,
+        reason, httpStatus, identified: !!place, located: place?.latitude != null && place?.longitude != null,
+        officialApiConfigured: provider === 'naver' ? !!(keys.naverId && keys.naverSecret) : !!keys.kakao,
+        saved: !result.error }));
+      results.push(result);
+    }
+    return results;
+  }))).flat();
   if (writes.some(write => write.error)) return reply(503, { error: 'Map resolution unavailable' });
   return reply(200, { processed: jobs.length });
 });
