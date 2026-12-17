@@ -15,6 +15,7 @@ import { useMapPlaceSync } from './useMapPlaceSync';
 
 type Context = {
   data: AppData; ready: boolean; loadError: string; retry(): void;
+  mapSync: ReturnType<typeof useMapPlaceSync>;
   friends: Friend[]; conversations: Conversation[]; notices: Notice[];
   saveLink(url: string, title: string, metadata?: LinkMetadata, note?: string, tag?: ShareTag): Promise<void>;
   saveSharedLink(draft: ShareDraft & { tag: ShareTag }): Promise<void>;
@@ -40,9 +41,9 @@ export function AppProvider({ children }: PropsWithChildren) {
     });
   }, [repository]);
   useEffect(retry, [retry]);
-  useMapPlaceSync(userId, ready, data.links, chat.chats);
+  const mapSync = useMapPlaceSync(userId, ready, data.links, chat.chats);
   const value = useMemo<Context>(() => ({
-    data: { ...data, links: data.links.filter(link => visibleToAccount(link, userId)) }, ready, loadError, retry,
+    data: { ...data, links: data.links.filter(link => visibleToAccount(link, userId)) }, ready, loadError, retry, mapSync,
     friends: social.friends, conversations: chat.chats.map(room => ({ id: room.id, title: chatTitle(room) })), notices: social.notices,
     async saveLink(url, title, metadata, note, tag) {
       const now = new Date().toISOString();
@@ -52,7 +53,7 @@ export function AppProvider({ children }: PropsWithChildren) {
         const visible = current.links.filter(link => visibleToAccount(link, userId));
         const existing = visible.find(link => link.url === url);
         const refreshed = existing && refreshSavedLinkPreview(existing, title, metadata);
-        if (refreshed && (refreshed !== existing || (owner && !refreshed.savedBy))) {
+        if (refreshed && (refreshed !== existing || (owner && !refreshed.savedBy) || !!tag)) {
           const updated = tag ? mergeSharedLink(refreshed, tag, note ?? refreshed.note ?? '') : refreshed;
           return { ...current, links: current.links.map(link => link === existing ? { ...updated, ...(owner && { savedBy: owner }) } : link) };
         }
@@ -95,7 +96,7 @@ export function AppProvider({ children }: PropsWithChildren) {
     async setConfirmExternalLinks(confirmExternalLinks) {
       setData(await repository.update(current => ({ ...current, settings: { confirmExternalLinks } })));
     },
-  }), [data, ready, loadError, retry, repository, social.friends, social.notices, chat.chats, userId]);
+  }), [data, ready, loadError, retry, repository, social.friends, social.notices, chat.chats, userId, mapSync]);
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
 export function useApp() {

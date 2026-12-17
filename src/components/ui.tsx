@@ -28,16 +28,16 @@ export function Logo() {
     <Image source={require('../../assets/figma/logo.svg')} style={{ width: 313, height: 38 }} contentFit="contain" accessible={false} />
   </View>;
 }
-export function Header({ title, back = false, action }: { title?: string; back?: boolean; action?: ReactNode }) {
-  return <View style={styles.header}>
+export function Header({ title, back = false, action, height }: { title?: string; back?: boolean; action?: ReactNode; height?: number }) {
+  return <View style={[styles.header, height !== undefined && { minHeight: height }]}>
     {back && <Touch accessibilityLabel="뒤로 가기" onPress={() => router.canGoBack() ? router.back() : router.replace('/')} style={styles.back}><AppText style={{ fontSize: 28, lineHeight: 32 }}>‹</AppText></Touch>}
     <View style={{ flex: 1 }}>{title ? <AppText weight="bold" style={{ fontSize: 22, lineHeight: 31 }}>{title}</AppText> : <Logo />}</View>
     {action}
   </View>;
 }
-export function Screen({ children, title, back, action, scroll = true, detail = false }: PropsWithChildren<{ title?: string; back?: boolean; action?: ReactNode; scroll?: boolean; detail?: boolean }>) {
+export function Screen({ children, title, back, action, scroll = true, detail = false, headerHeight }: PropsWithChildren<{ title?: string; back?: boolean; action?: ReactNode; scroll?: boolean; detail?: boolean; headerHeight?: number }>) {
   return <SafeAreaView edges={detail ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']} style={styles.screen}>
-    <Header title={title} back={back} action={action} />
+    <Header title={title} back={back} action={action} height={headerHeight} />
     {scroll ? <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">{children}</ScrollView> : children}
   </SafeAreaView>;
 }

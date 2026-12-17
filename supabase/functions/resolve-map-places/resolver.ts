@@ -14,6 +14,30 @@ function coordinates(latitude: unknown, longitude: unknown) {
     ? { latitude: y, longitude: x } : { latitude: null, longitude: null };
 }
 
+// The Place page embeds Apollo's JSON alongside other JavaScript statements.
+// Read just the balanced JSON object; never run remote JavaScript.
+function apolloAssignment(script: string): RecordValue | undefined {
+  const assignment = /(?:^|[;\n\r])\s*(?:window\.)?__APOLLO_STATE__\s*=\s*(?=\{)/.exec(script);
+  if (!assignment) return undefined;
+  const start = assignment.index + assignment[0].length;
+  let depth = 0, quoted = false, escaped = false;
+  for (let i = start; i < script.length; i++) {
+    const char = script[i];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') quoted = false;
+      continue;
+    }
+    if (char === '"') quoted = true;
+    else if (char === '{') depth++;
+    else if (char === '}' && --depth === 0) {
+      try { return object(JSON.parse(script.slice(start, i + 1))); } catch { return undefined; }
+    }
+  }
+  return undefined;
+}
+
 async function readText(response: Response, limit: number) {
   const reader = response.body?.getReader();
   if (!reader) return '';
@@ -57,11 +81,8 @@ function pageData(html: string) {
           const state = object(page?.initialApolloState ?? page?.apolloState);
           if (state) apollo.push(state);
         }
-        const state = /^\s*(?:window\.)?__APOLLO_STATE__\s*=\s*(\{[\s\S]*\})\s*;?\s*$/.exec(text)?.[1];
-        if (state) {
-          const data = object(JSON.parse(state));
-          if (data) apollo.push(data);
-        }
+        const state = apolloAssignment(text);
+        if (state) apollo.push(state);
       } catch { /* A malformed or truncated script is optional. */ }
     },
   }, { decodeEntities: true });
@@ -107,12 +128,15 @@ function withPageData(place: MapPlace, data: ReturnType<typeof pageData>) {
   const base = place.provider === 'naver' ? data.apollo.flatMap(state =>
     ['PlaceDetailBase', 'PlaceDetail'].map(type => object(state[`${type}:${place.provider_place_id}`])),
   ).find(record => record && (record.id == null || String(record.id) === place.provider_place_id)) : undefined;
-  const baseCoords = coordinates(base?.y, base?.x);
+  // Current Naver pages nest x/y under the exact PlaceDetailBase record.
+  const coordinate = object(base?.coordinate);
+  const nestedCoords = coordinates(coordinate?.y, coordinate?.x);
+  const baseCoords = nestedCoords.latitude !== null ? nestedCoords : coordinates(base?.y, base?.x);
   const street = clean(postal?.streetAddress, 230);
   const region = clean([postal?.addressRegion, postal?.addressLocality].filter(value => typeof value === 'string').join(' '));
   const address = clean(base?.roadAddress, 300) ?? clean(base?.address, 300) ?? clean(structured?.address, 300)
     ?? (street ? clean([region && !street.startsWith(region) ? region : null, street].filter(Boolean).join(' '), 300) : null);
-  const pageName = clean(data.meta.get('og:title')?.replace(/^(?:카카오맵|네이버 지도)\s*[-:|]\s*/u, '').replace(/\s*[-:|]\s*(?:네이버(?: 지도)?|카카오맵)$/u, ''));
+  const pageName = clean(data.meta.get('og:title')?.replace(/[\u001c-\u001f]/g, ' ').trim().replace(/^(?:카카오맵|네이버 지도)\s*[-:|]\s*/u, '').replace(/\s*[-:|]\s*(?:네이버(?: 지도| 플레이스)?|카카오맵)$/u, ''));
   return {
     ...place,
     name: clean(base?.name) ?? clean(structured?.name) ?? (pageName && !/^(?:네이버(?: 지도| 플레이스)?|카카오맵|Kakao Map|NAVER Map)$/i.test(pageName) ? pageName : null),

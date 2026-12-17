@@ -38,6 +38,47 @@ test('Naver short links follow same-provider redirects and use coordinates attac
     region: '서울 성동구 성수동2가', address: '서울 성동구 성수이로 123', latitude: 37.54456, longitude: 127.05123 });
 });
 
+test('current Naver Place pages embed Apollo JSON among other statements and nest exact place coordinates', async () => {
+  const short = 'https://naver.me/xxoLMLli';
+  const detail = 'https://map.naver.com/p/entry/place/16505186?lng=129.0143610&lat=35.2404695';
+  const canonical = 'https://m.place.naver.com/place/16505186/home';
+  const typed = 'https://m.place.naver.com/restaurant/16505186/home';
+  const state = {
+    'PlaceDetailBase:16505186': {
+      id: '16505186', name: '맥도날드 화명DT점', category: '햄버거',
+      roadAddress: '부산 북구 금곡대로 360', address: '부산 북구 화명동 193-1',
+      coordinate: { x: '129.014361', y: '35.2404695' },
+      metadata: 'escaped " quote and } brace',
+    },
+    'PlaceDetailBase:999': { id: '999', coordinate: { x: '127', y: '37' } },
+  };
+  const routes = new Map([
+    [short, () => Response.redirect(detail)],
+    [canonical, () => Response.redirect(typed)],
+    [typed, () => html(`<meta property="og:url" content="${typed}"><script>
+      var naver = {}; naver.place = {};
+      window.__APOLLO_STATE__ = ${JSON.stringify(state)};
+      window.__PLACE_STATE__ = {"locale":"ko"};
+    </script>`)],
+  ]);
+  const result = await resolveMapPlace(short, {}, async url => routes.get(url)());
+  assert.equal(result.place.provider_place_id, '16505186');
+  assert.equal(result.place.name, '맥도날드 화명DT점');
+  assert.equal(result.place.address, '부산 북구 금곡대로 360');
+  assert.equal(result.place.category, '햄버거');
+  assert.equal(result.place.latitude, 35.2404695);
+  assert.equal(result.place.longitude, 129.014361);
+  assert.equal(result.retrySeconds, 30 * 86400);
+});
+
+test('Naver map center and an unrelated Apollo coordinate must not become the saved venue location', async () => {
+  const data = { 'PlaceDetailBase:999': { id: '999', coordinate: { x: 129, y: 35 } } };
+  const result = await resolveMapPlace(naver, {}, async () =>
+    html(`<script>var naver={};\nwindow.__APOLLO_STATE__ = ${JSON.stringify(data)};\nwindow.other = {};</script>`));
+  assert.equal(result.place.latitude, null);
+  assert.equal(result.place.longitude, null);
+});
+
 test('Kakao short links only enrich against an exact place ID from the Local API', async () => {
   const short = 'https://kko.to/demo';
   const response = await resolveMapPlace(short, { kakao: 'test-key' }, async (url, options) => {

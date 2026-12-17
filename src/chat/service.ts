@@ -88,6 +88,28 @@ export function createChatService(client: SupabaseClient | null) {
       if (error) throw error;
       return data ?? [];
     },
+    async memoryShareHistory(key: string, signal: AbortSignal): Promise<MemoryMessage[]> {
+      if (!client) throw new Error('로그인 후 다시 시도해 주세요.');
+      const rows: MemoryMessage[] = [];
+      let after = 0;
+      for (;;) {
+        // The existing message RLS restricts results to currently accessible rooms.
+        let query = client.from('mimo_chat_messages').select(memoryColumns)
+          .is('schedule_id', null).gt('seq', after).order('seq').limit(200);
+        if (key.startsWith('photo:')) query = query.eq('photo_share->>path', key.slice(6));
+        else if (key.startsWith('screenshot:')) query = query.eq('link_share->screenshot->>path', key.slice(11));
+        else if (key.startsWith('url:')) query = query.eq('link_share->>url', key.slice(4));
+        else return [];
+        const { data, error } = await query.abortSignal(signal);
+        if (error) throw new Error('공유 기록을 불러오지 못했어요.');
+        if (!data?.length) return rows;
+        const page = data as MemoryMessage[];
+        const next = page.at(-1)!.seq;
+        if (!Number.isSafeInteger(next) || next <= after) throw new Error('공유 기록 순서를 확인할 수 없어요.');
+        rows.push(...page);
+        after = next;
+      }
+    },
     async precedingMemoryMessage(roomId: string, seq: number, from: string, until: string, signal: AbortSignal): Promise<MemoryMessage | undefined> {
       if (!client) return undefined;
       const { data, error } = await client.from('mimo_chat_messages').select(memoryColumns + ', schedule_id')

@@ -1,10 +1,11 @@
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   TextInput,
@@ -25,8 +26,9 @@ import { memoryFromShare, type PhotoMemory } from "../src/data/memorySearch";
 import { chatPhotoUrl } from "../src/data/photoShare";
 import { storageForKey } from "../src/data/storage";
 import { copyText } from "../src/friends/clipboard";
-import { Avatar } from "../src/friends/components";
 import { MapMemoryPlace } from "../src/memory/MapMemoryPlace";
+import { ShareHistoryCard, useShareHistory } from "../src/memory/ShareHistoryCard";
+import type { Schedule } from "../src/memory/scheduleService";
 import { memoryCardRoute } from "../src/memory/memoryCardRoute";
 import {
   useMemoryFlow,
@@ -51,11 +53,6 @@ import { colors, fonts } from "../src/theme";
 
 type Entry = { comments: string[]; visit?: string };
 const emptyEntry: Entry = { comments: [] };
-const savedDate = new Intl.DateTimeFormat("ko-KR", {
-  year: "numeric",
-  month: "long",
-  day: "numeric",
-});
 
 export default function MemoryScreenRoute() {
   const { sharedMemoryId, localMemoryId, savedMemoryId, chatRoomId, messageSeq } = useLocalSearchParams<{
@@ -192,6 +189,8 @@ function MemoryDetailHeading({ hero, source, title, badge }: { hero: ReactNode; 
 }
 
 function PhotoMemoryDetail({ memory, related }: { memory: PhotoMemory; related: ReactNode }) {
+  const { session } = useAuth();
+  const history = useShareHistory(memory, session?.userId);
   const [uri, setUri] = useState<string>();
   const [failed, setFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -212,7 +211,7 @@ function PhotoMemoryDetail({ memory, related }: { memory: PhotoMemory; related: 
     return () => { active = false; clearInterval(timer); setExpanded(false); };
   }, [memory.photoPath, attempt]));
   return <MemoryScreen title="기억 상세">
-    <ScrollView contentContainerStyle={s.content}>
+    <ScrollView contentContainerStyle={s.content} refreshControl={<RefreshControl refreshing={history.loading} onRefresh={history.refresh} />}>
       <MemoryDetailHeading title={memory.title} source={memory.source} hero={uri
         ? <Touch accessibilityLabel="사진 크게 보기" onPress={() => setExpanded(true)}>
           <MemoryPhoto url={uri} style={[s.hero, { width: "100%" }]} />
@@ -221,11 +220,8 @@ function PhotoMemoryDetail({ memory, related }: { memory: PhotoMemory; related: 
       {failed && <EmptyState title="사진을 불러오지 못했어요.">
         <ActionButton title="다시 시도" secondary onPress={() => setAttempt(value => value + 1)} />
       </EmptyState>}
-      <View style={s.panel}>
-        <AppText style={s.small}>{savedDate.format(new Date(memory.createdAt))}</AppText>
-        {!!memory.note && <AppText>{memory.note}</AppText>}
-        {!!memory.tags?.length && <AppText style={s.small}>{memory.tags.map(tag => `#${tag}`).join("  ")}</AppText>}
-      </View>
+      <ShareHistoryCard memory={memory} userId={session?.userId} history={history} />
+      {!!memory.note && <View style={s.panel}><AppText>{memory.note}</AppText></View>}
       {related}
     </ScrollView>
     {!!uri && expanded && <PhotoViewer uri={uri} title={memory.title} onClose={() => setExpanded(false)} />}
@@ -322,34 +318,23 @@ function MemoryDetail({
 }) {
   const { memory, peer } = selection;
   const { session } = useAuth();
-  const { chats } = useChats();
+  const { chats, ready: chatsReady } = useChats();
+  const { data } = useApp();
+  const history = useShareHistory(memory, session?.userId);
+  const shares = useMemo(() => history.rows ?? [], [history.rows]);
+  const localScheduleKey = memory.sharedMemoryId ? data.links.find(link => link.url === memory.url)?.id ?? memory.id : memory.id;
   const {
-    schedules,
+    schedules: loadedSchedules,
     error: scheduleError,
     retry: retrySchedule,
   } = useMemorySchedules(
     memory.sharedMemoryId,
     selection.roomId ?? memory.roomId,
-    memory.id,
+    localScheduleKey,
+    shares,
   );
+  const schedules = chatsReady ? loadedSchedules?.filter(item => chats.some(chat => chat.id === item.room_id)) : loadedSchedules;
   const [selectedSchedule, setSelectedSchedule] = useState<string>();
-  const schedule =
-    schedules?.find((item) => item.id === selectedSchedule) ?? schedules?.[0];
-  const group =
-    schedule && groupScheduleStatus(schedule, session?.userId ?? "");
-  const phase =
-    group?.phase ??
-    (schedule && schedulePhase(schedule, session?.userId ?? ""));
-  const recommendation =
-    phase === "recommend" && schedule
-      ? (group?.starts ??
-          proposalStarts(
-            schedule.organizer_hours,
-            schedule.guest_hours ?? [],
-          ))[0]
-      : undefined;
-  const confirmed = phase === "confirmed";
-  const { data } = useApp();
   const { begin, select } = useMemoryFlow();
   const insets = useSafeAreaInsets();
   const [entry, setEntry] = useState<Entry>();
@@ -363,12 +348,6 @@ function MemoryDetail({
   const saving = useRef(false);
   const author =
     memory.direction === "received" ? (peer?.name ?? "친구") : "나";
-  const activity =
-    memory.direction === "received"
-      ? author + "님에게 받았어요"
-      : memory.direction === "sent" && peer
-        ? peer.name + "님에게 공유했어요"
-        : "기억을 저장했어요";
 
   useEffect(() => {
     let active = true;
@@ -436,98 +415,35 @@ function MemoryDetail({
     memory.screenshot
       ? setOriginal(true)
       : openExternalLink(memory.url, data.settings.confirmExternalLinks);
-  const primaryActions = (
-    <View style={[s.actions, confirmed && s.fixedActions]}>
-      <ActionButton title="원본 콘텐츠 열기  ↗" onPress={openOriginal} />
-      <ActionButton
-        title="친구에게 다시 공유하기"
-        secondary
-        onPress={() => {
-          select(selection);
-          router.push({ pathname: "/save", params: { memoryShare: "1" } });
-        }}
-      />
-    </View>
-  );
-  const editorTitle = editor === "visit" ? "추억 남기기" : "댓글 남기기";
-  return (
-    <MemoryScreen
-      title="기억 상세"
-      action={
-        <Touch accessibilityLabel="기억 더보기" onPress={() => setMenu(true)}>
-          <AppText style={s.more}>···</AppText>
-        </Touch>
-      }
-    >
-      <ScrollView
-        contentContainerStyle={s.content}
-        showsVerticalScrollIndicator={false}
-      >
-        <MemoryDetailHeading title={memory.title} source={memory.source}
-          hero={<MemoryPhoto url={memory.thumbnailUrl} style={s.hero} />}
-          badge={<AppText style={[s.badge, confirmed && s.confirmedBadge]}>
-              {confirmed ? "가기로 함" : memory.direction ? "공유함" : "저장함"}
-            </AppText>} />
-        <View style={s.profileRow}>
-          <View style={s.profile}>
-            {memory.direction === "received" && peer ? (
-              <Avatar profile={peer} />
-            ) : (
-              <View style={s.self}>
-                <AppText weight="semibold" style={{ fontSize: 18 }}>
-                  {Array.from(data.profile.displayName)[0] || "나"}
-                </AppText>
-              </View>
-            )}
-            <AppText style={s.small} numberOfLines={1}>
-              {author}
-            </AppText>
-          </View>
-          <View style={s.record}>
-            <AppText weight="semibold">{activity}</AppText>
-            <AppText style={s.small}>
-              {savedDate.format(new Date(memory.createdAt))}
-            </AppText>
-          </View>
-        </View>
-        {!!memory.tags?.length && <AppText style={s.small}>{memory.tags.map(tag => `#${tag}`).join("  ")}</AppText>}
-        {related}
-        <MapMemoryPlace memory={memory} />
-        {memory.screenshot?.place && (
-          <View style={s.panel}>
-            <AppText weight="bold" style={s.panelTitle}>
-              저장한 장소
-            </AppText>
-            {!!(
-              memory.screenshot.place.name || memory.screenshot.place.type
-            ) && (
-              <AppText>
-                {[memory.screenshot.place.name, memory.screenshot.place.type]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </AppText>
-            )}
-            {!!memory.screenshot.place.region && (
-              <AppText>{memory.screenshot.place.region}</AppText>
-            )}
-            {!!memory.screenshot.place.address && (
-              <AppText>{memory.screenshot.place.address}</AppText>
-            )}
-            {!!memory.screenshot.keywords.length && (
-              <AppText style={s.small}>
-                검색 키워드 · {memory.screenshot.keywords.join(", ")}
-              </AppText>
-            )}
-          </View>
-        )}
-        <View style={[s.panel, s.appointment]}>
+  const shareRooms = new Set(shares.map(row => row.room_id));
+  const standaloneSchedules = schedules?.filter(item => !shareRooms.has(item.room_id));
+  function renderAppointment(schedules: Schedule[] | undefined, row?: MemoryMessage) {
+    const room = row && chats.find(chat => chat.id === row.room_id);
+  const schedule =
+    schedules?.find((item) => item.id === selectedSchedule) ?? schedules?.[0];
+  const group =
+    schedule && groupScheduleStatus(schedule, session?.userId ?? "");
+  const phase =
+    group?.phase ??
+    (schedule && schedulePhase(schedule, session?.userId ?? ""));
+  const recommendation =
+    phase === "recommend" && schedule
+      ? (group?.starts ??
+          proposalStarts(
+            schedule.organizer_hours,
+            schedule.guest_hours ?? [],
+          ))[0]
+      : undefined;
+  const confirmed = phase === "confirmed";
+
+    return (<View style={row ? s.appointment : [s.panel, s.appointment]}>
           {confirmed && (
             <AppText weight="semibold" style={s.confirmedLabel}>
               일정 확정
             </AppText>
           )}
           <AppText weight="bold" style={s.panelTitle}>
-            우리의 다음 약속
+            {row && room ? chatTitle(room) + (room.kind === "group" ? "의 일정" : "님과의 일정") : "우리의 다음 약속"}
           </AppText>
           {schedule ? (
             <>
@@ -557,7 +473,7 @@ function MemoryDetail({
                         );
                         const linkedPeer =
                           linkedChat?.kind === "group"
-                            ? peer
+                            ? undefined
                             : (linkedChat?.peer ?? peer);
                         begin(
                           {
@@ -569,8 +485,7 @@ function MemoryDetail({
                             memory: {
                               ...memory,
                               sharedMemoryId:
-                                schedule.shared_memory_id ??
-                                memory.sharedMemoryId,
+                                schedule.shared_memory_id ?? (schedule.room_id === (selection.roomId ?? memory.roomId) ? memory.sharedMemoryId : undefined),
                             },
                           },
                           schedule.visit_date,
@@ -608,6 +523,8 @@ function MemoryDetail({
                         begin({
                           ...selection,
                           roomId: schedule.room_id,
+                          peer: room?.kind === "group" ? undefined : room?.peer ?? peer,
+                          memory: { ...memory, sharedMemoryId: schedule.shared_memory_id ?? (schedule.room_id === (selection.roomId ?? memory.roomId) ? memory.sharedMemoryId : undefined) },
                           previousScheduleId: schedule.id,
                           scheduleTimeZone: schedule.time_zone,
                         });
@@ -656,7 +573,9 @@ function MemoryDetail({
           ) : (
             <>
               <AppText style={s.small}>
-                {peer
+                {room
+                  ? chatTitle(room) + (room.kind === "group" ? "에서" : "님과") + " 가능한 시간을 모아 약속을 잡아보세요."
+                  : peer
                   ? peer.name + "님과 가능한 시간을 모아 약속을 잡아보세요."
                   : "친구와 가능한 시간을 모아 약속을 잡아보세요."}
               </AppText>
@@ -666,7 +585,9 @@ function MemoryDetail({
                 onPress={() => {
                   begin({
                     ...selection,
-                    roomId: selection.roomId ?? memory.roomId,
+                    roomId: row?.room_id ?? selection.roomId ?? memory.roomId,
+                    peer: room?.kind === "group" ? undefined : room?.peer ?? peer,
+                    memory: { ...memory, sharedMemoryId: row ? row.shared_memory_id ?? undefined : memory.sharedMemoryId },
                   });
                   router.push("/schedule/date");
                 }}
@@ -720,8 +641,79 @@ function MemoryDetail({
             style={s.visitAction}
           />
           {!!entry?.visit && <AppText style={s.small}>{entry.visit}</AppText>}
-        </View>
-        <View style={s.panel}>
+        </View>);
+  }
+  const primaryActions = (
+    <View style={s.actions}>
+      <ActionButton title="원본 콘텐츠 열기  ↗" onPress={openOriginal} />
+      <ActionButton
+        title="친구에게 다시 공유하기"
+        secondary
+        onPress={() => {
+          select(selection);
+          router.push({ pathname: "/save", params: { memoryShare: "1" } });
+        }}
+      />
+    </View>
+  );
+  const editorTitle = editor === "visit" ? "추억 남기기" : "댓글 남기기";
+  return (
+    <MemoryScreen
+      title="기억 상세"
+      action={
+        <Touch accessibilityLabel="기억 더보기" onPress={() => setMenu(true)}>
+          <AppText style={s.more}>···</AppText>
+        </Touch>
+      }
+    >
+      <ScrollView
+        contentContainerStyle={s.content}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={history.loading} onRefresh={() => { history.refresh(); retrySchedule(); }} />}
+      >
+        <MemoryDetailHeading title={memory.title} source={memory.source}
+          hero={<MemoryPhoto url={memory.thumbnailUrl} style={s.hero} />}
+          badge={<AppText style={s.badge}>
+              {memory.direction ? "공유함" : "저장함"}
+            </AppText>} />
+        <ShareHistoryCard key={session?.userId} memory={memory} userId={session?.userId} history={history}
+          appointment={row => {
+            const roomSchedules = schedules?.filter(item => item.room_id === row.room_id);
+            const active = roomSchedules?.find(item => item.id === selectedSchedule) ?? roomSchedules?.[0];
+            const confirmed = !!active?.confirmed_at && !active.cancelled_at;
+            return { confirmed, status: confirmed ? "일정 확정" : active?.cancelled_at ? "일정 취소" : active ? "일정 조율 중" : scheduleError ? "조회 실패" : !schedules ? "확인 중" : "날짜 미정", content: renderAppointment(roomSchedules, row) };
+          }} />
+        {related}
+        <MapMemoryPlace memory={memory} />
+        {memory.screenshot?.place && (
+          <View style={s.panel}>
+            <AppText weight="bold" style={s.panelTitle}>
+              저장한 장소
+            </AppText>
+            {!!(
+              memory.screenshot.place.name || memory.screenshot.place.type
+            ) && (
+              <AppText>
+                {[memory.screenshot.place.name, memory.screenshot.place.type]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </AppText>
+            )}
+            {!!memory.screenshot.place.region && (
+              <AppText>{memory.screenshot.place.region}</AppText>
+            )}
+            {!!memory.screenshot.place.address && (
+              <AppText>{memory.screenshot.place.address}</AppText>
+            )}
+            {!!memory.screenshot.keywords.length && (
+              <AppText style={s.small}>
+                검색 키워드 · {memory.screenshot.keywords.join(", ")}
+              </AppText>
+            )}
+          </View>
+        )}
+        {(!history.rows?.length || !!standaloneSchedules?.length || !!scheduleError) && renderAppointment(standaloneSchedules)}
+        {(!!memory.note || !!entry?.comments.length || !!error) && <View style={s.panel}>
           <AppText weight="bold" style={s.panelTitle}>
             우리의 메모
           </AppText>
@@ -766,15 +758,14 @@ function MemoryDetail({
               )}
             </>
           )}
-        </View>
+        </View>}
         {!!status && (
           <AppText accessibilityLiveRegion="polite" style={s.small}>
             {status}
           </AppText>
         )}
-        {!confirmed && primaryActions}
       </ScrollView>
-      {confirmed && primaryActions}
+      {primaryActions}
       <Modal visible={original} onRequestClose={() => setOriginal(false)}>
         <MemoryScreen title="스크린샷 원본" onBack={() => setOriginal(false)}>
           <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
@@ -821,6 +812,15 @@ function MemoryDetail({
                 <AppText weight="bold" style={s.panelTitle}>
                   기억 더보기
                 </AppText>
+                <ActionButton title="댓글 남기기" secondary disabled={!entry} onPress={() => { setMenu(false); openEditor("comment"); }} />
+                <ActionButton title="추억 남기기" secondary disabled={!entry} onPress={() => { setMenu(false); openEditor("visit"); }} />
+                <ActionButton title="친구와 약속 조율하기" secondary onPress={() => {
+                  setMenu(false);
+                  begin({ ...selection, roomId: selection.roomId ?? memory.roomId });
+                  router.push("/schedule/date");
+                }} />
+                {!!error && <AppText accessibilityRole="alert" style={s.error}>{error}</AppText>}
+                {!entry && <ActionButton title="기록 다시 불러오기" secondary onPress={() => setLoadAttempt(value => value + 1)} />}
                 <ActionButton
                   secondary
                   disabled={!!memory.screenshot}
@@ -890,6 +890,7 @@ function MemoryDetail({
 
 const s = StyleSheet.create({
   content: {
+    flexGrow: 1,
     paddingHorizontal: 24,
     paddingTop: 12,
     paddingBottom: 24,
@@ -912,29 +913,7 @@ const s = StyleSheet.create({
     color: scheduleColors.caption,
     paddingHorizontal: 8,
   },
-  confirmedBadge: {
-    backgroundColor: "#EFF8DF",
-    borderRadius: 8,
-    color: "#355719",
-    paddingVertical: 3,
-  },
   title: { fontSize: 25, lineHeight: 35 },
-  profileRow: {
-    minHeight: 75,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  profile: { width: 52, alignItems: "center", gap: 4 },
-  self: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: scheduleColors.disabled,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  record: { flex: 1, gap: 2 },
   small: { fontSize: 12, lineHeight: 18, color: scheduleColors.caption },
   panel: {
     borderRadius: 24,
@@ -953,8 +932,9 @@ const s = StyleSheet.create({
   visitAction: { minHeight: 48, paddingVertical: 8 },
   comment: { minHeight: 18, alignSelf: "flex-start", alignItems: "flex-start" },
   commentLabel: { fontSize: 13, lineHeight: 18 },
-  actions: { gap: 10, paddingTop: 12 },
-  fixedActions: {
+  actions: {
+    gap: 10,
+    paddingTop: 12,
     paddingHorizontal: 24,
     paddingBottom: 12,
     backgroundColor: colors.background,

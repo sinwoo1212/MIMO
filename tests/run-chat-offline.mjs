@@ -27,7 +27,7 @@ try {
     'supabase/migrations/202612070002_natural_memory_search.sql','supabase/tests/natural_search.sql',
     'supabase/migrations/202612070003_natural_memory_events.sql',
     'supabase/migrations/202612070002_natural_memory_search.sql','supabase/migrations/202612070003_natural_memory_events.sql',
-    'supabase/tests/natural_memory_events.sql'];
+    'supabase/tests/natural_memory_events.sql', 'supabase/migrations/202612170001_nearby_wishes.sql', 'supabase/tests/nearby_wishes.sql'];
   sql+='\n'+groupFiles.map(file=>readFileSync(join(root,file),'utf8')).join('\n');
   sql=sql.split(/\r?\n/).filter(line=>!/^\s*(--|\\)/.test(line)).join(' ');
   const result=spawnSync(executable('postgres'),['--single','-D',cluster,'-j','-c','log_min_error_statement=panic','postgres'],{
@@ -42,6 +42,7 @@ try {
   console.log('PASS: map resolution claims, place deduplication, personal/room access checks and text/radius filters.');
   console.log('PASS: natural memory evidence, time boundaries, appointment status, distances, chat context and membership checks.');
   console.log('PASS: undated and repeated place shares, wish conversations, date scoping and pagination.');
+  console.log('PASS: nearby wish filtering, place deduplication, distances, radius and pagination, confirmed photo matching, group departure and outsider denial.');
   console.log('LIMIT: standalone PostgreSQL bypasses runtime RLS/ACL enforcement; direct table denial, concurrent transactions and Realtime delivery need the multi-user suite and device verification.');
 } finally {
   const target=resolve(cluster);

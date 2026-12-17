@@ -1,7 +1,7 @@
 import { supabase } from '../auth/supabaseClient';
 import type { MapPlace } from './mapLinks';
 import { normalizeUrl, type SavedLink } from './model';
-import { linkSource } from './linkMetadata';
+import { linkSource, previewThumbnail } from './linkMetadata';
 import type { ShareTag } from './linkTags';
 
 export type MapMemoryFilters = {
@@ -21,6 +21,7 @@ export async function syncSavedMapMemories(userId: string, links: readonly Saved
   const { error } = await supabase.from('mimo_saved_map_memories').upsert(links.map(link => ({
     user_id: userId, local_id: link.id, url: link.url, title: link.title.slice(0, 120),
     note: (link.note ?? '').slice(0, 100), tags: [...new Set(link.tags)].slice(0, 3), created_at: link.createdAt,
+    thumbnail_url: previewThumbnail(link.thumbnailUrl)?.slice(0, 8192) ?? null,
   })), { onConflict: 'user_id,local_id' });
   if (error) throw error;
 }
@@ -28,14 +29,14 @@ export async function syncSavedMapMemories(userId: string, links: readonly Saved
 export async function savedMapMemories(userId: string, ids: string[], signal: AbortSignal): Promise<SavedLink[]> {
   if (!supabase || !ids.length) return [];
   const { data, error } = await supabase.from('mimo_saved_map_memories')
-    .select('local_id, url, title, note, tags, created_at')
+    .select('local_id, url, title, note, tags, created_at, thumbnail_url')
     .eq('user_id', userId).in('local_id', ids).abortSignal(signal);
   if (error) throw error;
   return (data ?? []).flatMap(row => {
     try {
       const url = normalizeUrl(row.url);
       return [{ id: row.local_id, url, title: row.title, note: row.note, tags: row.tags,
-        createdAt: row.created_at, source: linkSource(new URL(url)), savedBy: userId }];
+        createdAt: row.created_at, source: linkSource(new URL(url)), thumbnailUrl: previewThumbnail(row.thumbnail_url), savedBy: userId }];
     } catch { return []; }
   });
 }

@@ -37,6 +37,7 @@ function Routes() {
       <Stack.Screen name="save" options={{ presentation: 'transparentModal', animation: 'fade', gestureEnabled: false, contentStyle: { backgroundColor: 'transparent' } }} />
       <Stack.Screen name="screenshot" />
       <Stack.Screen name="saved" />
+      <Stack.Screen name="nearby" />
       <Stack.Screen name="friends" />
       <Stack.Screen name="invite" options={{ presentation: 'transparentModal', animation: 'fade', contentStyle: { backgroundColor: 'transparent' } }} />
       <Stack.Screen name="notifications" />

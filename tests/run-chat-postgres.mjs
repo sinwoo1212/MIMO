@@ -34,6 +34,19 @@ try {
     execFileSync(executable('psql'), [...args, '-q', '-f', join(root, file)], options);
   }
   run("insert into public.mimo_friendships(user_low,user_high) values('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002')");
+  if (process.argv.includes('--nearby-only')) {
+    for (const file of [
+      'supabase/migrations/202611240003_direct_chat.sql', 'supabase/migrations/202611280001_link_share.sql',
+      'supabase/migrations/202611290001_memory_schedule.sql', 'supabase/migrations/202611290002_shared_memories.sql',
+      'supabase/migrations/202611290003_home_recent_memories.sql', 'supabase/tests/photo_storage_fixture.sql',
+      'supabase/migrations/202611300001_photo_share.sql', 'supabase/migrations/202611300002_schedule_confirmation.sql',
+      'supabase/migrations/202611300003_schedule_memory_messages.sql', 'supabase/migrations/202612010001_group_chat.sql',
+      'supabase/migrations/202612010002_group_schedule.sql', 'supabase/migrations/202612070001_map_places.sql',
+      'supabase/migrations/202612170001_nearby_wishes.sql', 'supabase/tests/nearby_wishes.sql',
+      'supabase/migrations/202612170002_taste_recommendation_budget.sql', 'supabase/tests/taste_recommendation_budget.sql',
+    ]) execFileSync(executable('psql'), [...args, '-q', '-f', join(root, file)], options);
+    console.log('PASS: nearby wishes and taste recommendation request budget on disposable multi-user PostgreSQL with RLS and ACL enabled.');
+  } else {
   for (let i=0; i<2; i++) execFileSync(executable('psql'), [...args, '-q', '-f', join(root, 'supabase/migrations/202611240003_direct_chat.sql')], options);
   for (let i=0; i<2; i++) execFileSync(executable('psql'), [...args, '-q', '-f', join(root, 'supabase/migrations/202611280001_link_share.sql')], options);
   execFileSync(executable('psql'), [...args, '-q', '-f', join(root, 'supabase/tests/chat_flow.sql')], options);
@@ -71,7 +84,8 @@ try {
     'supabase/tests/schedule_memory_messages.sql', 'supabase/tests/group_schedule.sql',
     'supabase/migrations/202612070001_map_places.sql', 'supabase/tests/map_places.sql',
     'supabase/migrations/202612070002_natural_memory_search.sql', 'supabase/tests/natural_search.sql',
-    'supabase/migrations/202612070003_natural_memory_events.sql', 'supabase/tests/natural_memory_events.sql']) {
+    'supabase/migrations/202612070003_natural_memory_events.sql', 'supabase/tests/natural_memory_events.sql',
+    'supabase/migrations/202612170001_nearby_wishes.sql', 'supabase/tests/nearby_wishes.sql']) {
     execFileSync(executable('psql'), [...args, '-q', '-f', join(root, file)], options);
   }
   const asUser = number =>
@@ -88,7 +102,9 @@ try {
   console.log('PASS: PostgreSQL backfill/rerun, empty rooms for both peers, atomic acceptance/rollback, unread/read monotonicity, paging/reconnect, real RLS/ACL, spoof prevention, photo Storage RLS, 8 concurrent send retries and 6 concurrent acceptances.');
   console.log('PASS: group authorization, message exchange, participant cursors, and 6 concurrent group creation retries.');
   console.log('PASS: direct/group schedule tests and concurrent acceptances produce a single confirmation.');
+  console.log('PASS: nearby wish filtering, distance/radius ordering, place deduplication, pagination and account access.');
   console.log('LIMIT: Supabase Realtime network delivery and device lifecycle are not exercised.');
+  }
 } finally {
   if (server) {
     try { execFileSync(executable('pg_ctl'), ['-D', cluster, '-m', 'immediate', '-w', 'stop'], { ...options, stdio:'ignore' }); }

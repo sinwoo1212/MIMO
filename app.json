@@ -26,6 +26,12 @@
       "expo-router",
       "expo-font",
       "expo-secure-store",
+      ["expo-location", {
+        "locationWhenInUsePermission": "가고 싶은 장소 중 가까운 곳을 보여주기 위해 현재 위치를 사용해요.",
+        "isIosBackgroundLocationEnabled": false,
+        "isAndroidBackgroundLocationEnabled": false,
+        "isAndroidForegroundServiceEnabled": false
+      }],
       ["expo-sharing", {
         "android": { "enabled": false },
         "ios": {
