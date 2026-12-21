@@ -1,60 +1,102 @@
 # mimo.
 
-Figma 홈 화면을 바탕으로 만든 React Native + Expo SDK 57 + TypeScript 앱입니다.
-Expo Router로 홈 · 검색 · 저장(모달) · 채팅 · MY를 연결합니다.
+저장해 둔 관심사를 다시 찾고, 친구와 함께할 약속으로.
 
-## 실행
+mimo.는 일상에서 발견한 장소, 상품, 콘텐츠를 링크나 스크린샷으로 저장하고 친구와 공유할 수 있는 서비스입니다.
 
-Node.js 22.13 이상을 사용합니다. 데이터 테스트에는 Node.js 24를 권장합니다.
+AI를 활용해 저장한 정보를 분류하고 자연어로 검색할 수 있으며, 친구와 공유한 장소를 바탕으로 일정을 조율할 수 있습니다.
 
-```sh
+## 주요 기능
+
+- 링크 및 스크린샷 저장
+- AI 기반 정보 분석 및 자동 태그 생성
+- 자연어 기반 기억 검색
+- 친구 추가 및 개인·그룹 채팅
+- 주변 장소 추천
+- 가능 시간 조율 및 일정 확정
+
+## 기술 스택
+
+| 구분 | 기술 |
+| --- | --- |
+| Frontend | React Native, Expo, Expo Router, TypeScript |
+| Backend | Supabase, Edge Functions |
+| Database | PostgreSQL |
+| AI | OpenAI API, Gemini API |
+| Map | Kakao Local API, Naver Search API |
+| Design | Figma |
+
+## 실행 방법
+
+### 1. 패키지 설치
+
+Node.js 22.13 이상이 필요합니다.
+
+```bash
 npm install
-npx expo install --check
-npm start
 ```
 
-Expo Go 또는 개발 빌드로 QR 코드를 스캔합니다. 실행할 클라이언트는 SDK 57과 호환되어야 합니다.
-Android 에뮬레이터는 `npm run android`, macOS의 iOS 시뮬레이터는 `npm run ios`,
-웹 미리보기는 `npm run web`을 사용합니다. Windows에서는 iOS 시뮬레이터를 실행할 수 없습니다.
+### 2. 환경 변수 설정
 
-```sh
+프로젝트 루트에 `.env.local` 파일을 생성합니다.
+
+```env
+EXPO_PUBLIC_SUPABASE_URL=
+EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
+EXPO_PUBLIC_MIMO_INVITE_URL=
+```
+
+`EXPO_PUBLIC_MIMO_INVITE_URL`은 선택 사항입니다.
+
+### 3. Supabase 설정
+
+Supabase 프로젝트를 생성한 후 마이그레이션을 적용합니다.
+
+```bash
+npx supabase login
+npx supabase link --project-ref <project-ref>
+npx supabase db push
+```
+
+회원가입 및 로그인을 위해 Supabase Authentication에서 Email Provider를 활성화하고 Confirm Email을 비활성화합니다.
+
+### 4. Edge Function Secrets 설정
+
+Supabase의 Edge Functions → Secrets에서 다음 환경 변수를 설정합니다.
+
+| 변수명 | 용도 |
+| --- | --- |
+| `OPENAI_API_KEY` | 스크린샷 분석 |
+| `SCREENSHOT_VISION_MODEL` | 이미지 분석 모델 |
+| `GEMINI_API_KEY` | 자연어 검색 |
+| `GEMINI_SEARCH_MODEL` | 검색 모델 |
+| `KAKAO_REST_API_KEY` | 장소 검색 및 추천 |
+| `NAVER_SEARCH_CLIENT_ID` | 네이버 지역 검색 |
+| `NAVER_SEARCH_CLIENT_SECRET` | 네이버 지역 검색 인증 |
+
+Edge Functions를 배포합니다.
+
+```bash
+npx supabase functions deploy
+```
+
+외부 API Key와 Secret Key는 클라이언트 환경 변수에 포함하지 않으며, Supabase Secrets에서 관리합니다.
+
+### 5. 앱 실행
+
+```bash
+npx expo run:android
+```
+
+개발 서버만 실행하는 경우:
+
+```bash
+npx expo start
+```
+
+## 테스트
+
+```bash
 npm run typecheck
 npm test
-npm run export:web
 ```
-
-## 구현된 기능
-
-- 원본 SVG 로고·아이콘 및 로컬 Pretendard 4종. 디자인 토큰과 공통 UI 컴포넌트.
-- 홈의 친구·발견·공유 기록은 모두 빈 배열로 시작하며 예시 콘텐츠를 넣지 않습니다.
-- 홈 검색 → 검색 탭, 알림 → 알림 화면, 친구 관리/초대 → 해당 화면으로 이동합니다.
-- 가운데 저장 버튼은 모달을 열고 저장/취소 후 이전 화면으로 돌아갑니다.
-- Android에서 다른 앱의 **공유 → mimo.**를 선택하면 웹 링크가 기존 저장 화면의 미리보기로 들어옵니다. 로그인 전 받은 링크는 로그인 후 열립니다. 받은 링크는 저장 버튼을 눌렀을 때 저장합니다.
-- HTTP/HTTPS 링크를 URL, 제목, 출처, 저장 시각과 함께 보관합니다. 저장 모달에서 미리보기를 확인하고, 저장한 링크를 제목·출처·주소로 검색할 수 있습니다.
-- 이름 편집, 외부 링크 열기 전 확인 설정, 외부 브라우저로 링크 열기.
-- iOS/Android는 SQLite key-value 저장소, 웹은 localStorage에 실제 입력 데이터만 저장합니다.
-- 쓰기 실패 시 완료 처리하지 않으며, 초기 읽기 실패 시 기존 데이터를 덮어쓰지 않습니다.
-- 상단은 화면 Safe Area, 하단은 탭바 Safe Area가 각각 처리합니다. Status Bar/홈 인디케이터를 그리지 않습니다.
-
-로고의 Figma 노드는 313 × 38이지만 실제 그림은 약 116 × 31입니다.
-313 × 38 원본을 그대로 표시하고 오른쪽의 투명한 공간만 감싸는 뷰에서 잘라,
-기기 너비에 따라 로고가 확대되거나 찌그러지는 것을 방지합니다.
-에셋 원본 노드와 크기는 `assets/README.md`에 기록했습니다.
-
-## 추가 연동이 필요한 기능
-
-로그인/계정, 실제 친구 추가와 초대 URL 발급, 채팅 송수신, 서버 기반 주변 발견,
-링크 공유 내역, 푸시 알림, 기기 간 동기화는 백엔드 연동이 필요합니다.
-현재 초대 화면은 준비 상태를 안내하며 가짜 초대 URL이나 성공 내역을 만들지 않습니다.
-로컬 링크 저장은 발견/공유/대화 데이터를 생성하지 않습니다.
-유튜브·인스타그램·네이버지도·카카오맵에서 공개 oEmbed 또는 Open Graph 정보를 읽을 수 있으면 제목과 썸네일을 표시합니다. 로그인 요구, 네트워크 오류 또는 웹 브라우저의 CORS 제한으로 정보를 읽을 수 없으면 URL과 출처를 표시합니다. 직접 입력한 제목은 자동 제목보다 우선합니다.
-
-Android 공유 대상 등록은 새 개발 빌드부터 적용되며, `text/plain`으로 공유된 웹 링크를 받습니다.
-
-## 구조
-
-- `app/`: Expo Router 탭, 저장 모달, 상세 화면
-- `src/components/`: 로고, 아이콘, 헤더, 빈 상태, 탭바, 링크 목록
-- `src/data/`: 모델/검증, 직렬 저장소, 네이티브·웹 스토리지, 공유 상태
-- `src/theme.ts`: 색상, 폰트, 간격, 모서리 토큰
-- `tests/`: URL, 검색, 빈 초기 상태, 영속성, 동시 저장, 저장 실패 및 손상 데이터 보호 테스트
